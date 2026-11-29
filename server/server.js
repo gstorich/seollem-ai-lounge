@@ -143,7 +143,7 @@ app.get('/sitemap.xml', (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'sitemap.xml'));
 });
 for (const file of [
-  'adminSecurity.js','accountPrivacy.js','firstVisit.js','firstVisit.css','journey.js', 'publicEntry.js', 'aiReports.js', 'aiReports.css', 'adminAiReports.js', 'branding.css', 'notification-badge.png', 'brand.css', 'roomList.js', 'localCharacters.js', 'matchPhotos.js', 'messageDelivery.js', 'pendingRecovery.js', 'wellbeing.js', 'wellbeing.css', 'legal.js', 'directIdentity.js', 'commerce.js', 'advertising.js', 'apiClient.js', 'chatTiming.js', 'analytics.js',
+  'adminSecurity.js','accountPrivacy.js','firstVisit.js','firstVisit.css','journey.js', 'publicEntry.js', 'aiReports.js', 'aiReports.css', 'adminAiReports.js', 'branding.css', 'notification-badge.png', 'brand.css', 'roomList.js', 'localCharacters.js', 'matchPhotos.js', 'messageDelivery.js', 'pendingRecovery.js', 'wellbeing.js', 'wellbeing.css', 'readability.css', 'legal.js', 'directIdentity.js', 'commerce.js', 'advertising.js', 'apiClient.js', 'chatTiming.js', 'analytics.js',
   'notifications.js', 'notification-worker.js', 'manifest.webmanifest', 'admin.js',
   'adminCharacters.js', 'adminFunnel.js', 'support.js', 'billing.css', 'operations.css', 'policy.css', 'custom_avatars_manifest.json',
   'logo.png', 'logo-horizontal.png', 'app-icon.png', 'app-icon-192.png', 'app-icon-512.png',

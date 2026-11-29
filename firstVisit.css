@@ -40,3 +40,16 @@
 .welcome-home .welcome-note{margin:8px 0;color:#c7b6a0}
 #viewChatList.is-first-visit #serviceFooter{margin-top:auto;padding-top:16px}
 @media(max-height:600px){#viewChatList.is-first-visit .welcome-home:not([hidden]){min-height:200px;padding:14px 4px}.welcome-mark{width:64px;height:64px;margin-bottom:8px}}
+.welcome-guide{width:100%;max-width:420px;margin:28px auto 0;padding:18px 18px 14px;border:1px solid #57493a;border-radius:20px;background:#332b24;text-align:left}
+.welcome-guide h2{font-size:18px;font-weight:700;margin:0 0 12px;color:#fbf7f2;letter-spacing:-.02em}
+.welcome-guide ol{list-style:none;margin:0;padding:0;counter-reset:step;display:grid;gap:14px}
+.welcome-guide li{counter-increment:step;display:grid;grid-template-columns:32px 1fr;column-gap:12px;align-items:start}
+.welcome-guide li::before{content:counter(step);grid-row:span 2;width:32px;height:32px;border-radius:50%;background:#e5a93c;color:#2b2016;font-weight:800;font-size:16px;display:flex;align-items:center;justify-content:center}
+.welcome-guide strong{font-size:16px;color:#fbf7f2;line-height:1.4}
+.welcome-guide span{font-size:15px;color:#d5c8b7;line-height:1.55}
+.welcome-home .welcome-guide-tip{font-size:14.5px;color:#cdbb9f;margin:14px 0 0;padding-top:12px;border-top:1px solid #4a3f34}
+html[data-wb-font=large] .welcome-guide strong{font-size:18px}html[data-wb-font=large] .welcome-guide span,html[data-wb-font=large] .welcome-home .welcome-guide-tip{font-size:17px}
+html[data-wb-font=xlarge] .welcome-guide strong{font-size:20px}html[data-wb-font=xlarge] .welcome-guide span,html[data-wb-font=xlarge] .welcome-home .welcome-guide-tip{font-size:19px}
+html[data-wb-font=large] .welcome-guide h2{font-size:20px}html[data-wb-font=xlarge] .welcome-guide h2{font-size:22px}
+/* The guide makes the welcome taller than the viewport: grow, never shrink. */
+#viewChatList.is-first-visit .welcome-home:not([hidden]){flex:1 0 auto}

@@ -1574,7 +1574,7 @@
         </div>
 
         <details class="space-y-2 p-3 rounded-2xl bg-[#362f29] border border-[#4d4135] text-[12.5px]" aria-label="내 정보 관리"><summary>내 정보 · 대화 내역</summary><button id="btnExportHistory" type="button" class="wb-button">내 대화 내역 내려받기</button><p id="historyExportStatus" role="status"></p><p class="text-[#baa997]">현재 보관 중인 대화방의 내역을 파일로 받습니다. 내려받은 파일에는 사적인 대화가 포함됩니다.</p><a href="/support?category=privacy_access" class="underline">개인정보 열람·정정·삭제·처리정지 요청</a></details>
-        <details class="wb-accessibility"><summary>접근성</summary><button type="button" class="wellbeing-open wb-button">글씨·읽어주기 설정</button></details>
+        <details class="wb-accessibility"><summary>읽어주기 · 음성 입력</summary><button type="button" class="wellbeing-open wb-button">읽어주기·음성 설정</button></details>
         <!-- 1. AI API Key Configuration -->
         <div id="settingsAiConfig" class="space-y-2 text-[12.5px] p-3 rounded-2xl bg-[#362f29] border border-[#4d4135]">
           <div class="flex items-center justify-between">
@@ -1765,7 +1765,7 @@
 
   </div>
 
-  <link rel="stylesheet" href="/firstVisit.css?v=20261113-room-notice"><script src="/firstVisit.js?v=20261113-centered"></script><script src="/journey.js?v=20261109-owner-scope"></script>
+  <link rel="stylesheet" href="/firstVisit.css?v=20261129-guide"><script src="/firstVisit.js?v=20261129-guide"></script><script src="/journey.js?v=20261109-owner-scope"></script>
   <script src="/legal.js?v=20261128-terms"></script><script src="/directIdentity.js?v=20261113-consent-popup"></script>
   <link rel="stylesheet" href="/aiReports.css?v=20261108-report-footer"><script src="/aiReports.js?v=20261108-report-footer"></script>
   <script src="messageDelivery.js?v=20261108-history"></script>
@@ -1776,8 +1776,8 @@
   <script>window.AzitAiReports.configure({});</script>
   <script src="chatTiming.js?v=20261129-paced"></script>
   <script src="notifications.js?v=20261109-setting-load" defer></script>
-  <link rel="stylesheet" href="/wellbeing.css?v=20261109-footer-readable">
-  <script src="/wellbeing.js?v=20261109-voice-selection" defer></script>
+  <link rel="stylesheet" href="/wellbeing.css?v=20261109-footer-readable"><link rel="stylesheet" href="/readability.css?v=20261129-type-scale">
+  <script src="/wellbeing.js?v=20261129-font-picker" defer></script>
   <script>
     if (/[?&](tester|test|operator)=1/.test(location.search) || /(?:^|;\s*)(?:__Host-)?azit_admin=/.test(document.cookie || '')) {
       localStorage.setItem('azit_tester', '1');

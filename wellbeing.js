@@ -45,15 +45,23 @@
  document.addEventListener('DOMContentLoaded',()=>{
   const dialog=document.createElement('dialog');dialog.id='wbDialog';dialog.setAttribute('aria-labelledby','wbTitle');
   dialog.innerHTML=`<div class="wb-head"><h2 id="wbTitle">접근성</h2><button type="button" id="wbClose" class="wb-button" aria-label="접근성 설정 닫기">닫기</button></div>
-  <label>채팅 글씨 크기<select id="wbFont"><option value="normal">기본</option><option value="large">크게</option><option value="xlarge">아주 크게</option></select></label>
+  <label>글씨 크기<select id="wbFont"><option value="normal">기본</option><option value="large">크게</option><option value="xlarge">아주 크게</option></select></label>
   <label class="wb-toggle"><input type="checkbox" id="wbReadAloud">답변 읽어주기 버튼 표시</label>
   <label id="wbRateLabel">읽어주기 속도<select id="wbRate"><option value="0.8">천천히</option><option value="0.9">조금 천천히</option><option value="1">보통</option></select></label>
   <p>켜면 상대방 말풍선 오른쪽에 듣기 버튼이 나타납니다. 자동 재생하지 않습니다. 기기·브라우저의 합성 음성이며, 캐릭터가 녹음한 목소리가 아닙니다.</p>
   <p>입력창의 마이크로 음성을 글로 입력할 수 있습니다. 음성은 브라우저·기기 제공자가 처리할 수 있으며, 아지트챗 서버에 음성 원본을 저장하지 않습니다. 읽어주기도 기기 설정에 따라 외부 음성 서비스를 사용할 수 있습니다.</p>`;
   document.body.append(dialog);
   $('wbFont').value=prefs.font;$('wbRate').value=String(prefs.rate);$('wbReadAloud').checked=prefs.readAloud;
-  function sync(){document.documentElement.dataset.wbFont=prefs.font;document.querySelectorAll('.wb-read').forEach(b=>b.hidden=!prefs.readAloud);$('wbRateLabel').hidden=!prefs.readAloud;}
+  function sync(){document.documentElement.dataset.wbFont=prefs.font;document.querySelectorAll('.ux-font-options button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.font===prefs.font)));document.querySelectorAll('.wb-read').forEach(b=>b.hidden=!prefs.readAloud);$('wbRateLabel').hidden=!prefs.readAloud;}
   function savePrefs(){stopVoice();prefs={font:$('wbFont').value,rate:Number($('wbRate').value),readAloud:$('wbReadAloud').checked};try{localStorage.setItem('azit_accessibility',JSON.stringify(prefs));}catch{}sync();}
+  // Text size is the setting seniors need most, so it sits at the top of
+  // settings instead of three levels deep; it drives the same preference.
+  const picker=document.createElement('section');picker.className='ux-font-picker';picker.setAttribute('aria-labelledby','uxFontTitle');
+  picker.innerHTML='<h4 id="uxFontTitle">글씨 크기</h4><p>화면 전체 글씨 크기를 바꿀 수 있어요.</p><div class="ux-font-options" role="group" aria-labelledby="uxFontTitle">'
+   +[['normal','기본'],['large','크게'],['xlarge','아주 크게']].map(([v,l])=>'<button type="button" data-font="'+v+'" aria-pressed="false"><b>가</b><span>'+l+'</span></button>').join('')+'</div>';
+  picker.onclick=event=>{const b=event.target.closest('button[data-font]');if(!b)return;$('wbFont').value=b.dataset.font;savePrefs();};
+  const settingsHead=document.getElementById('settingsDialogTitle')?.parentElement;
+  if(settingsHead?.after)settingsHead.after(picker);
   $('wbFont').onchange=savePrefs;$('wbRate').onchange=savePrefs;$('wbReadAloud').onchange=savePrefs;sync();
   document.querySelectorAll('.wellbeing-open').forEach(b=>b.addEventListener('click',()=>{stopVoice();dialog.showModal();}));
   $('wbClose').onclick=()=>dialog.close();
