@@ -20,6 +20,9 @@ module.exports = {
   // LLM Config
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   geminiModel: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
+  // Safety checks, memory recording, speaker framing and draft review are
+  // analysis calls; they can run on a cheaper model than the reply writer.
+  geminiAnalysisModel: process.env.GEMINI_ANALYSIS_MODEL || process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
   openaiApiKey: process.env.OPENAI_API_KEY || '',
   defaultLlmProvider: process.env.DEFAULT_LLM_PROVIDER || 'gemini',
   safetyClassifier: process.env.SAFETY_CLASSIFIER === 'jev_hybrid' ? 'jev_hybrid' : 'gemini',
