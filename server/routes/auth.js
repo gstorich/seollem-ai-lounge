@@ -181,7 +181,8 @@ function otpDigest(id, phone, code) {
 }
 function publicUser(user) {
   return { id: user.id, phone: user.phone, hearts: user.hearts, isVipUnlimited: user.isVipUnlimited,
-    phoneBonusClaimed: user.phoneBonusClaimed, isAdult: require('../services/contentAccess').verifiedAdult(user), heartPrice: config.heartPrice };
+    phoneBonusClaimed: user.phoneBonusClaimed, isAdult: require('../services/contentAccess').verifiedAdult(user), heartPrice: config.heartPrice,
+    firstPurchaseBonus: user.phone ? require('../services/paymentService').firstPurchaseBonus(user.id) : config.firstPurchaseBonusPercent };
 }
 function requireLoggedOutForOtp(req, res, next) {
   if (req.user.phone) return res.status(409).json({

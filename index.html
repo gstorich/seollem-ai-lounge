@@ -1186,6 +1186,7 @@
             <strong>휴대폰 번호 연동 전에는 결제할 수 없습니다.</strong><br>먼저 번호를 연동하고 첫 인증 혜택 100하트로 대화를 이어가세요.
           </div>
 
+          <p id="firstPurchaseBanner" role="status" class="hidden p-3 rounded-xl bg-[#4a2630] border border-[#e11d48]/50 text-[13.5px] text-[#ffe4e6] leading-relaxed"></p>
           <!-- 3. Heart packages: Volume discount benefits -->
           <p class="text-[12.5px] text-[#e0cfbe] leading-relaxed font-medium">💡 패키지가 클수록 하트당 단가 할인율과 보너스 혜택이 더욱 커집니다.</p>
           <div class="space-y-2.5 pt-1">
@@ -1372,10 +1373,14 @@
             <span class="font-bold text-rose-600" data-heart-cost-deduct>-3.7 하트</span>
           </div>
         </div>
+        <div id="heartNeededOffer" class="hidden p-3.5 rounded-2xl bg-[#4a2630] border border-[#e11d48]/50 text-left text-[13.5px] text-[#ffe4e6] leading-relaxed"></div>
         <p id="heartNeededAuthNotice" class="text-[13px] text-[#78350f] leading-relaxed"></p>
         <div class="space-y-2 pt-1">
           <button id="btnGoToCharge" type="button" class="w-full py-3.5 rounded-2xl bg-[#c48726] hover:bg-[#d8962d] active:scale-95 text-[#1a140b] font-black text-[15px] shadow-sm border border-[#e5a93c]/50 transition">
             하트 충전하고 계속 대화하기 ❤️
+          </button>
+          <button id="btnHeartNeededOtherPackages" type="button" class="hidden w-full py-2.5 rounded-2xl border border-[#5d4a36] text-[#f0be64] font-bold text-[14px] hover:bg-[#362f29] transition">
+            다른 상품 보기
           </button>
           <button id="btnCloseHeartNeeded" type="button" class="w-full py-2.5 text-[#a39585] font-bold text-[13px] hover:text-[#fbf7f2] transition">
             다음에 할게요
@@ -1812,6 +1817,7 @@
 
     const state = {
       heartPrice: { current: 3.7, next: null, changeAt: null }, // 서버 설정 하트 가격
+      firstPurchaseBonus: 0, // 첫 결제 보너스(%) — 서버가 회원별로 정합니다.
       currentChar: null,
       prevCharId: null,     // 방금 스쳐간 직전 상대 ID (다시 부르기 기능용)
       recoverableMatchId: null,
@@ -2357,6 +2363,30 @@
     function heartCost() { return Number(state.heartPrice?.current) > 0 ? Number(state.heartPrice.current) : 3.7; }
     function applyHeartPrice(price) {
       if (price && Number(price.current) > 0) state.heartPrice = { current: Number(price.current), next: Number(price.next) > 0 ? Number(price.next) : null, changeAt: price.changeAt || null };
+    }
+    function applyPurchaseBonus(user) {
+      if (user && Number.isFinite(Number(user.firstPurchaseBonus))) state.firstPurchaseBonus = Math.max(0, Number(user.firstPurchaseBonus));
+    }
+    function bonusHeartsFor(pkg) { return state.firstPurchaseBonus > 0 ? Math.floor(pkg.hearts * state.firstPurchaseBonus / 100) : 0; }
+    function renderPurchaseBonus() {
+      const bonus = state.firstPurchaseBonus;
+      const banner = document.getElementById('firstPurchaseBanner');
+      if (banner) {
+        banner.classList.toggle('hidden', !bonus);
+        banner.innerHTML = bonus ? `<strong>첫 충전 혜택</strong> · 처음 한 번, 어떤 상품이든 하트를 <strong>${bonus}% 더</strong> 드려요.` : '';
+      }
+      document.querySelectorAll('.pkg-card').forEach(card => {
+        const pkg = PACKAGES[card.getAttribute('data-pkg')];
+        let line = card.querySelector('.pkg-bonus');
+        if (!line) {
+          line = document.createElement('div');
+          line.className = 'pkg-bonus text-[12.5px] font-black text-[#fda4af] mt-0.5';
+          card.querySelector('.pkg-check')?.nextElementSibling?.appendChild(line);
+        }
+        const extra = pkg ? bonusHeartsFor(pkg) : 0;
+        line.textContent = extra ? `+ 첫 충전 보너스 ${extra.toLocaleString()}하트` : '';
+        line.classList.toggle('hidden', !extra);
+      });
     }
     function heartPriceNotice() {
       const p = state.heartPrice;
@@ -4961,6 +4991,7 @@
     const renderSavedRoomsList = renderChatRoomsList;
     for(const id of ['roomListSearch','roomListFilter'])document.getElementById(id)?.addEventListener(id==='roomListSearch'?'input':'change',()=>{roomListPage=1;renderChatRoomsList();});
 
+    const HEART_OUT_PACKAGE = 'starter';
     function openHeartNeededModal(charName = '상대방', forMatch = false) {
       const modal = document.getElementById('heartNeededModal');
       const desc = document.getElementById('heartNeededDesc');
@@ -4973,8 +5004,18 @@
       document.getElementById('heartNeededAuthNotice').textContent = state.verifiedPhone
         ? '하트를 충전하면 대화를 이어가거나 새로운 상대를 만날 수 있습니다.'
         : '휴대폰 번호를 연동하면 첫 인증 시 100하트를 무료로 받습니다. 번호 연동 전에는 결제할 수 없습니다.';
+      // 하트가 떨어진 순간이 결제 결정 시점: 추천 상품을 바로 보여줍니다.
+      const offer = document.getElementById('heartNeededOffer');
+      const pkg = PACKAGES[HEART_OUT_PACKAGE], extra = bonusHeartsFor(pkg), total = pkg.hearts + extra;
+      if (offer) {
+        offer.classList.toggle('hidden', !state.verifiedPhone);
+        offer.innerHTML = state.verifiedPhone
+          ? `<strong>${pkg.priceText}</strong>이면 하트 <strong>${total.toLocaleString()}개</strong>${extra ? ` <span class="text-[12px]">(첫 충전 보너스 ${extra.toLocaleString()}개 포함)</span>` : ''}<br>대화를 약 <strong>${Math.floor(total / heartCost()).toLocaleString()}번</strong> 더 나눌 수 있어요.`
+          : '';
+      }
       document.getElementById('btnGoToCharge').textContent = state.verifiedPhone
-        ? '하트 충전 안내 보기 ❤️' : '휴대폰 연동하고 100하트 받기';
+        ? `${pkg.priceText} 충전하고 대화 계속하기 ❤️` : '휴대폰 연동하고 100하트 받기';
+      document.getElementById('btnHeartNeededOtherPackages')?.classList.toggle('hidden', !state.verifiedPhone);
       if (modal) modal.classList.remove('hidden');
       if (!state.verifiedPhone && window.ApiClient?.isHosted()) {
         const button=document.getElementById('btnGoToCharge');
@@ -5023,10 +5064,16 @@
     if (btnGoToCharge) {
       btnGoToCharge.addEventListener('click', () => {
         document.getElementById('heartNeededModal')?.classList.add('hidden');
-        if (!state.verifiedPhone) openPhoneAuthModal();
-        else openPaymentModal('하트를 충전하고 대화를 계속 이어가세요!');
+        if (!state.verifiedPhone) { openPhoneAuthModal(); return; }
+        state.selectedPkg = HEART_OUT_PACKAGE;
+        if (window.ApiClient?.isHosted()) { location.href = '/billing?package=' + HEART_OUT_PACKAGE; return; }
+        openPaymentModal('하트를 충전하고 대화를 계속 이어가세요!');
       });
     }
+    document.getElementById('btnHeartNeededOtherPackages')?.addEventListener('click', () => {
+      document.getElementById('heartNeededModal')?.classList.add('hidden');
+      openPaymentModal('하트를 충전하고 대화를 계속 이어가세요!');
+    });
     const btnCloseHeartNeeded = document.getElementById('btnCloseHeartNeeded');
     if (btnCloseHeartNeeded) {
       btnCloseHeartNeeded.addEventListener('click', () => {
@@ -5070,6 +5117,7 @@
       updateAccountAndCreditUI();
       document.getElementById('paymentModal').classList.remove('hidden');
       selectPackageCard(state.selectedPkg);
+      renderPurchaseBonus();
       refreshHeartWallet();
     }
 
@@ -6337,7 +6385,7 @@
         }
         state.recoverableMatchId=data.recoverableMatchId||null;
         if(typeof data.user?.hearts==='number')state.hearts=state.credits=data.user.hearts;
-        applyHeartPrice(data.user?.heartPrice);
+        applyHeartPrice(data.user?.heartPrice);applyPurchaseBonus(data.user);
         if(data.user?.dailyFreeAwarded) openDailyHeartModal(data.user.dailyFreeAmount || 10);
         saveAccountState();renderChatRoomsList();updateChatListBadges();
         if(data.syncVersion) conversationSyncVersions.set(room, data.syncVersion);
@@ -6389,7 +6437,7 @@
       state.prevCharId = data.prevCharId || null;
       state.recoverableMatchId = data.recoverableMatchId || null;
       state.hearts = data.user.hearts;
-      applyHeartPrice(data.user.heartPrice);
+      applyHeartPrice(data.user.heartPrice);applyPurchaseBonus(data.user);
       state.heartExpiry = data.user.heartExpiry || null;
       state.credits = data.user.hearts;
       state.isVipUnlimited = Boolean(data.user.isVipUnlimited);

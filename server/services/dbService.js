@@ -253,6 +253,12 @@ module.exports = {
     return transaction(() => {
       const u = getUser(userId);
       if (!u || !u.phone) return { granted: false, reason: 'NOT_MEMBER' };
+      // Members who joined under a limited daily grant get it for their first N KST days.
+      const days = config.dailyFreeHeartsDays;
+      if (days && Number.isSafeInteger(u.memberSince) && u.dailyFreeHeartsDays) {
+        const lastDay = heartWallet.getStartOfDayKst(u.memberSince) + Math.min(days, u.dailyFreeHeartsDays) * 86400000;
+        if (now >= lastDay) return { granted: false, reason: 'DAILY_PERIOD_ENDED', hearts: u.hearts };
+      }
 
       // 오늘 이미 지급받았는지 확인 (acquired_at이 오늘 KST 자정 이후이고 reason이 'daily_free')
       const existing = sql.prepare(
@@ -290,7 +296,9 @@ module.exports = {
       let bonusAwarded = false;
       if (!user) {
         user = { ...guest, id: phone, phone, phoneBonusClaimed: true,
-          hearts: guest.hearts };
+          hearts: guest.hearts, memberSince: Date.now() };
+        // Record the daily-grant terms this member joined under.
+        if (config.dailyFreeHeartsDays) user.dailyFreeHeartsDays = config.dailyFreeHeartsDays;
         // Create an empty destination wallet before moving the guest's original grants.
         putUser({ ...user, hearts: 0 });
         wallet.create(user.id, 0, Date.now());

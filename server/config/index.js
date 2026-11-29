@@ -56,6 +56,12 @@ module.exports = {
   defaultGuestHearts: parseFloat(process.env.DEFAULT_GUEST_HEARTS) || 50,
   phoneAuthBonusHearts: parseFloat(process.env.PHONE_AUTH_BONUS_HEARTS) || 100,
   dailyFreeHearts: Number.isFinite(parseFloat(process.env.DAILY_FREE_HEARTS)) ? parseFloat(process.env.DAILY_FREE_HEARTS) : 10,
+  // Members who join after this is set get daily free hearts only for their
+  // first N days (0 = no limit). Members without a recorded join time, i.e.
+  // everyone who joined before, keep the daily grant they signed up with.
+  get dailyFreeHeartsDays() { const n = parseInt(process.env.DAILY_FREE_HEARTS_DAYS, 10); return n > 0 ? n : 0; },
+  // Extra hearts, in percent of the package, on a member's first paid order.
+  get firstPurchaseBonusPercent() { const n = parseInt(process.env.FIRST_PURCHASE_BONUS_PERCENT, 10); return n > 0 && n <= 100 ? n : 0; },
 
   // Database
   databaseFile,

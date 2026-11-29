@@ -64,6 +64,18 @@ token counts (input, cached, output, thoughts) and a list-price estimate from
 time without a restart and the app shows the notice until then. The terms,
 products, about and policies pages state the 2026-12-29 change in text.
 
+### First-purchase bonus and daily free hearts
+
+`FIRST_PURCHASE_BONUS_PERCENT=50` adds 50% of the package's hearts to a
+member's first credited payment (the order stores `baseHearts`/`bonusHearts`;
+a concurrent second order loses the bonus at credit time; a refund takes it
+back with the purchase). `DAILY_FREE_HEARTS_DAYS=7` limits the daily free
+hearts to the first 7 KST days for members who link a phone while it is set
+(`memberSince`, `dailyFreeHeartsDays` on the user); earlier members keep the
+daily grant. Both default to off. The terms (`#first-purchase-bonus`),
+products and policies pages state 50% and 7 days in text: change them together.
+Test: `node server/tests/first-purchase-bonus.cjs`.
+
 Switch by editing `/etc/seollem-ai-lounge/app.env` (e.g. `CHAT_WRITER=hybrid`,
 `GEMINI_MODEL=<model id>`) and restarting `seollem-ai-lounge.service`.
 Test: `node server/tests/hybrid-writer.cjs`.
