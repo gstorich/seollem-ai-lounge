@@ -59,7 +59,7 @@ token counts (input, cached, output, thoughts) and a list-price estimate from
 ### Heart price per reply
 
 `HEARTS_PER_MESSAGE` (default 3.7) is the current price. To change it after the
-30-day notice in the terms, set `HEARTS_PER_MESSAGE_NEXT=5` and
+30-day notice in the terms, set `HEARTS_PER_MESSAGE_NEXT=10` and
 `HEARTS_PRICE_CHANGE_AT=2026-12-29T00:00:00+09:00`; the server switches at that
 time without a restart and the app shows the notice until then. The terms,
 products, about and policies pages state the 2026-12-29 change in text.
