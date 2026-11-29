@@ -5,6 +5,15 @@ if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || process
   throw new Error('Production requires a JWT_SECRET of at least 32 characters.');
 }
 
+function heartPrice(now = Date.now()) {
+  const base = parseFloat(process.env.HEARTS_PER_MESSAGE) || 3.7;
+  const next = parseFloat(process.env.HEARTS_PER_MESSAGE_NEXT);
+  const at = Date.parse(process.env.HEARTS_PRICE_CHANGE_AT || '');
+  if (!(next > 0) || !Number.isFinite(at)) return { current: base, next: null, changeAt: null };
+  if (now >= at) return { current: next, next: null, changeAt: null };
+  return { current: base, next, changeAt: new Date(at).toISOString() };
+}
+
 const databaseFile = path.resolve(__dirname, '..', process.env.DATABASE_FILE || './data/seollem.json');
 
 module.exports = {
@@ -40,7 +49,10 @@ module.exports = {
   gaMeasurementId: /^G-[A-Z0-9]{6,20}$/.test(process.env.GA_MEASUREMENT_ID || '') ? process.env.GA_MEASUREMENT_ID : '',
 
   // Economy rules
-  heartsPerMessage: parseFloat(process.env.HEARTS_PER_MESSAGE) || 3.7,
+  // Hearts per chat reply. A price change can be scheduled after the notice
+  // period: HEARTS_PER_MESSAGE_NEXT applies from HEARTS_PRICE_CHANGE_AT (ISO).
+  get heartsPerMessage() { return heartPrice().current; },
+  get heartPrice() { return heartPrice(); },
   defaultGuestHearts: parseFloat(process.env.DEFAULT_GUEST_HEARTS) || 50,
   phoneAuthBonusHearts: parseFloat(process.env.PHONE_AUTH_BONUS_HEARTS) || 100,
   dailyFreeHearts: Number.isFinite(parseFloat(process.env.DAILY_FREE_HEARTS)) ? parseFloat(process.env.DAILY_FREE_HEARTS) : 10,

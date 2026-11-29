@@ -6,7 +6,7 @@ const document={createElement:el,getElementById:id=>items.get(id)||null},chatCon
 const state={currentChar:{id:'char',name:'합성'},messages:[{id:'one',sender:'user',text:'첫째',awaitingReply:true},{id:'two',sender:'user',text:'둘째',awaitingReply:true}],roomLeft:false,isAiBusy:false,isGreetingPending:false,pendingUserMessages:[],retryUiEpoch:1};
 let calls=0,retries=[],mode='unknown',releases=[];const window={AzitPendingRecovery:planner,ApiClient:{user:{id:'owner'}},AzitRoomEpoch:{get:()=>1}};
 const ApiClient={request:async()=>{calls++;if(mode==='held')await new Promise(r=>releases.push(r));return {state:mode==='held'?'unknown':mode}}};
-let syncs=0;const context={state,window,document,chatContainer,ApiClient,AbortSignal,JSON,userTurnInFlight:false,scrollToBottom(){},syncServerConversations(){syncs++;},async retryGeneratedReply(...args){retries.push(args);}};vm.createContext(context);vm.runInContext(html.slice(start,end),context);
+let syncs=0;const context={state,window,document,chatContainer,ApiClient,AbortSignal,JSON,userTurnInFlight:false,scrollToBottom(){},syncServerConversations(){syncs++;},async retryGeneratedReply(...args){retries.push(args);},heartCost:()=>3.7};vm.createContext(context);vm.runInContext(html.slice(start,end),context);
 const tick=()=>new Promise(r=>setImmediate(r));
 (async()=>{
  context.offerPendingRecovery('char',false);await tick();const panel=items.get('pendingRecoveryNotice');assert(panel);const [text,button]=panel.children;assert.match(text.textContent,/3\.7하트/);assert.equal(button.textContent,'답변 다시 요청하기');assert.equal(calls,2);assert.equal(retries.length,0,'status checks never request generation');

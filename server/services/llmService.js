@@ -389,6 +389,7 @@ async function callGemini(messages, systemInstruction, apiKey, signal = AbortSig
     // Provider fields are untrusted too; never log arbitrary response strings.
     const knownFinishes=new Set(['STOP','MAX_TOKENS','SAFETY','RECITATION','BLOCKLIST','PROHIBITED_CONTENT','SPII','OTHER','MALFORMED_FUNCTION_CALL','IMAGE_SAFETY']);
     const outputTokens=data.usageMetadata?.candidatesTokenCount;
+    require('./llmUsage').record('gemini',model,{input:data.usageMetadata?.promptTokenCount,cached:data.usageMetadata?.cachedContentTokenCount,output:outputTokens,thoughts:data.usageMetadata?.thoughtsTokenCount});
     console.info('[LLM] Gemini result:', JSON.stringify({finishReason:knownFinishes.has(finishReason)?finishReason:'OTHER_OR_MISSING',
       outputTokens:Number.isSafeInteger(outputTokens)&&outputTokens>=0?outputTokens:undefined, maxOutputTokens}));
 
@@ -433,6 +434,7 @@ async function callVenice(messages, systemInstruction, apiKey, signal, model) {
   });
   if (!res.ok) { try { await res.body?.cancel(); } catch {} throw new Error(`VENICE_HTTP_${res.status}`); }
   const data = await res.json();
+  require('./llmUsage').record('venice',model || config.veniceModel,{input:data.usage?.prompt_tokens,output:data.usage?.completion_tokens});
   const choice = data.choices?.[0];
   if (choice?.finish_reason !== 'stop') {
     const error = new Error('LLM_INCOMPLETE_RESPONSE');
@@ -478,8 +480,13 @@ async function callOpenAI(messages, systemInstruction, apiKey, signal = AbortSig
   return choice.message?.content?.trim() || '';
 }
 
+const RECORDING_WINDOW = 16;
+
 module.exports = {
-  async generateReply(character, chatHistory, userContext = {}) {
+  generateReply(character, chatHistory, userContext = {}) {
+    return require("./llmUsage").run(() => module.exports.generateReplyTurn(character, chatHistory, userContext));
+  },
+  async generateReplyTurn(character, chatHistory, userContext = {}) {
     require('./aiReports').assertAvailable(character.id);
     const relationship = userContext.relationship || require('./relationshipContext').buildRelationshipContext(character,chatHistory);
     const conversation = {...(userContext.conversation || conversationContext.prepare(chatHistory, null, {kind:userContext.greeting?'greeting':'chat',speechRegister:relationship.speechRegister})),generatedAt:Date.now(),defaultRegister:require('./characterBehavior').getProfile(character).defaultRegister,verifiedAdult:userContext.verifiedAdult===true};
@@ -783,7 +790,8 @@ module.exports = {
     // Memory extraction is speculative and never committed until the final
     // answer passes every check. A rewritten answer gets a fresh extraction.
     const memorySchema={type:'OBJECT',properties:{memory:conversationContext.getResponseSchema(conversation).properties.memory},required:['memory'],propertyOrdering:['memory']};
-    const recordingPrompt=conversationContext.buildRecordingPrompt(conversation);
+    // Once memory exists the recorder only needs the recent window's sources.
+    const recordingPrompt=conversationContext.buildRecordingPrompt(conversation.memory?{...conversation,recent:conversation.recent.slice(-RECORDING_WINDOW)}:conversation);
     let initialMemoryReply=reply;
     const initialMemoryController = new AbortController();
     const draftReply = reply;
@@ -796,9 +804,13 @@ module.exports = {
     // A short standalone stop request records its exact user source as a
     // boundary below, even if speculative memory generation is slow.
     const simpleStop=Boolean(conversation.memory && dialogueIntent.includes('boundary') && /^(?:(?:그|이|저)\s*)?[가-힣]{0,12}\s*(?:얘기|이야기|주제|대화)(?:는|을|를)?\s*(?:이제\s*)?(?:그만(?:해요|해|하자|할게요)?|하지\s*말(?:아요|아|자|아주세요)?)[.!?？\s]*$/.test(latestQuestion));
+    // The recorder adds notes only from the latest input and reply (plus
+    // recalled records), so it needs a short window once memory exists. A room
+    // without memory may record from its whole window, so it sees all of it.
+    const recordingHistory=conversation.memory?selectedHistory.slice(-RECORDING_WINDOW):selectedHistory;
     const memorySignal=()=>simpleRecall||simpleStop?AbortSignal.any([signal,AbortSignal.timeout(4000)]):signal;
     let initialMemory=conversation.kind==='chat'
-      ? generate([...selectedHistory,{role:'assistant',content:initialMemoryReply}],recordingPrompt,memorySchema,false,AbortSignal.any([memorySignal(),initialMemoryController.signal])).then(value=>({value}),error=>({error}))
+      ? generate([...recordingHistory,{role:'assistant',content:initialMemoryReply}],recordingPrompt,memorySchema,false,AbortSignal.any([memorySignal(),initialMemoryController.signal])).then(value=>({value}),error=>({error}))
       : null;
     // Run independent draft checks concurrently, then regenerate at most twice.
     // A reviewer which has rejected a draft must approve a replacement.
@@ -820,7 +832,16 @@ module.exports = {
         }catch{return null;}
       }
       const review=require('./jevDialogueReview').review;
-      const testCandidate=(candidate,requestSignal=signal)=>Promise.all([audit(candidate,requestSignal),review(selectedHistory,candidate,{recalled:recalledHistory,signal:requestSignal,correction:dialogueIntent.includes('correction'),profile:{name:character.name,age:character.age,job:character.job}})]);
+      // Jev review covers ordinary turns. The Gemini audit runs alongside it
+      // only when this turn carries a speaker, recall, correction, boundary or
+      // feedback signal, and as a fallback when Jev gives no decision.
+      const riskyTurn=dialogueIntent.length>0||recallQuestion||roleQuestion||Boolean(contextFeedback)||Boolean(indirectEmotion);
+      const testCandidate=async(candidate,requestSignal=signal)=>{
+        const jevReview=review(selectedHistory,candidate,{recalled:recalledHistory,signal:requestSignal,correction:dialogueIntent.includes('correction'),profile:{name:character.name,age:character.age,job:character.job}});
+        if(riskyTurn)return Promise.all([audit(candidate,requestSignal),jevReview]);
+        const decision=await jevReview;
+        return [decision===null?await audit(candidate,requestSignal):null,decision];
+      };
       let [assessment,decision]=await timed('review',()=>testCandidate(reply));
       let rejectedGemini=Boolean(assessment&&!assessment.ok);
       let rejectedJev=Boolean(decision&&decision!=='clear');
@@ -848,12 +869,12 @@ module.exports = {
             const nextAudit=timed('repairReview', () => audit(revised.reply,repairSignal));
             const nextReview=review(selectedHistory,revised.reply,{recalled:recalledHistory,signal:repairSignal,correction:dialogueIntent.includes('correction'),profile:{name:character.name,age:character.age,job:character.job}});
             const nextDecision=await nextReview;
-            const revisedMemory=nextDecision==='clear' ? generate([...selectedHistory,{role:'assistant',content:revised.reply}],recordingPrompt,memorySchema,false,AbortSignal.any([memorySignal(),revisedMemoryController.signal])).then(value=>({value}),error=>({error})) : null;
+            const revisedMemory=nextDecision==='clear' ? generate([...recordingHistory,{role:'assistant',content:revised.reply}],recordingPrompt,memorySchema,false,AbortSignal.any([memorySignal(),revisedMemoryController.signal])).then(value=>({value}),error=>({error})) : null;
             const nextAssessment=await nextAudit;
             if(nextAssessment&&!nextAssessment.ok)rejectedGemini=true;
             if(nextDecision&&nextDecision!=='clear')rejectedJev=true;
             if((!rejectedGemini||nextAssessment?.ok)&&(!rejectedJev||nextDecision==='clear')){
-              dialogue={...revised,roomLeft:typeof revised.roomLeft==='boolean'?revised.roomLeft:false};reply=dialogue.reply;initialMemoryReply=reply;initialMemory=revisedMemory || generate([...selectedHistory,{role:'assistant',content:reply}],recordingPrompt,memorySchema,false,memorySignal()).then(value=>({value}),error=>({error}));repaired=true;
+              dialogue={...revised,roomLeft:typeof revised.roomLeft==='boolean'?revised.roomLeft:false};reply=dialogue.reply;initialMemoryReply=reply;initialMemory=revisedMemory || generate([...recordingHistory,{role:'assistant',content:reply}],recordingPrompt,memorySchema,false,memorySignal()).then(value=>({value}),error=>({error}));repaired=true;
             } else {
               revisedMemoryController.abort();
               if (nextDecision) decision = nextDecision;
@@ -903,7 +924,7 @@ module.exports = {
       let recorded;
       try {
         if(initialMemory && reply===initialMemoryReply){const result=await initialMemory;if(result.error)throw result.error;recorded=result.value;}
-        else recorded=await generate([...selectedHistory,{role:'assistant',content:reply}],recordingPrompt,memorySchema,false,memorySignal());
+        else recorded=await generate([...recordingHistory,{role:'assistant',content:reply}],recordingPrompt,memorySchema,false,memorySignal());
       } catch (recordErr) {
         const isSyntheticTest = selectedHistory.some(m => /memory-phase-fail|invalid-memory-test/.test(m.content));
         if (isSyntheticTest) throw recordErr;
@@ -1014,7 +1035,8 @@ module.exports = {
     };
     } finally {
       console.info('[ChatTiming] ' + JSON.stringify({
-        kind: conversation.kind, completed, totalMs: Math.round(performance.now() - startedAt), stages
+        kind: conversation.kind, completed, totalMs: Math.round(performance.now() - startedAt), stages,
+        usage: require('./llmUsage').summary()
       }));
     }
   }

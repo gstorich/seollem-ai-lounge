@@ -9,6 +9,7 @@ function eligibility(user) {
     heartExpiry,
     heartsRemaining: user.hearts,
     requiredHearts: config.heartsPerMessage,
+    heartPrice: config.heartPrice,
     isVipUnlimited: Boolean(user.isVipUnlimited),
     phoneVerified: Boolean(user.phone),
     phone: user.phone || null,

@@ -15,7 +15,7 @@ function snapshot(user,compact=false,activeRoom='') {
   return { success: true, user: { id: user.id, phone: user.phone, hearts: user.hearts,
     isVipUnlimited: user.isVipUnlimited, phoneBonusClaimed: user.phoneBonusClaimed, heartExpiry: db.getHeartSummary(user.id),
     dailyFreeAwarded: dailyResult.granted, dailyFreeAmount: dailyResult.amount || 0,
-    isAdult: require('../services/contentAccess').verifiedAdult(user) },
+    isAdult: require('../services/contentAccess').verifiedAdult(user), heartPrice: require('../config').heartPrice },
     savedRooms: Object.fromEntries(Object.entries(user.savedRooms||{}).map(([id,room])=>[id,compact&&id!==activeRoom?roomList.summary({...room,charId:id}):{...room,charId:id,messages:require('../services/messageDeliveryState').normalize(user.id,id,(room.messages||[]).slice(-40))}])), roomCharacters:Object.keys(user.savedRooms||{}).filter(id=>!compact||!characters.isPublished(id)).map(id=>characters.publicProfile(characters.getCharacterById(id))).filter(Boolean), metCharIds: user.metCharIds || [], matchFilter: user.matchFilter,
     deletedRoomIds:db.deletedRoomIds(user.id),roomLimit:roomList.MAX_ROOMS,
     unlockedMedia: user.unlockedMedia || {}, prevCharId: user.prevCharId || null, recoverableMatchId: candidate || null };

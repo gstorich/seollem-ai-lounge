@@ -46,6 +46,24 @@ Model: `gemini-3.1-flash-lite` (override with `GEMINI_MODEL`).
   turns are refused as in `gemini`. Routing is logged as
   `[LLM] {"writer":"hybrid","route":"venice","reason":...}` without content.
 
+`GEMINI_ANALYSIS_MODEL` (default: `GEMINI_MODEL`) serves safety rechecks,
+memory recording, speaker framing and the draft audit. The audit runs on
+ordinary turns only when Jev review returns no decision; turns with a speaker,
+recall, correction, boundary or feedback signal are always audited. Once a room
+has memory, the recorder sees only the last 16 messages.
+
+Every turn logs `[ChatTiming] {... usage:{calls,byModel,estimatedKrw}}` with
+token counts (input, cached, output, thoughts) and a list-price estimate from
+`server/services/llmUsage.js` (`USD_KRW`, default 1450). No text is logged.
+
+### Heart price per reply
+
+`HEARTS_PER_MESSAGE` (default 3.7) is the current price. To change it after the
+30-day notice in the terms, set `HEARTS_PER_MESSAGE_NEXT=5` and
+`HEARTS_PRICE_CHANGE_AT=2026-12-29T00:00:00+09:00`; the server switches at that
+time without a restart and the app shows the notice until then. The terms,
+products, about and policies pages state the 2026-12-29 change in text.
+
 Switch by editing `/etc/seollem-ai-lounge/app.env` (e.g. `CHAT_WRITER=hybrid`,
 `GEMINI_MODEL=<model id>`) and restarting `seollem-ai-lounge.service`.
 Test: `node server/tests/hybrid-writer.cjs`.

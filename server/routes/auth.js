@@ -159,7 +159,8 @@ router.post('/guest', optionalAuth, (req, res) => {
       isVipUnlimited: user.isVipUnlimited,
       phoneBonusClaimed: user.phoneBonusClaimed,
       isAdult: require('../services/contentAccess').verifiedAdult(user),
-      isTester: Boolean(user.isTester)
+      isTester: Boolean(user.isTester),
+      heartPrice: config.heartPrice
     }
   });
 });
@@ -180,7 +181,7 @@ function otpDigest(id, phone, code) {
 }
 function publicUser(user) {
   return { id: user.id, phone: user.phone, hearts: user.hearts, isVipUnlimited: user.isVipUnlimited,
-    phoneBonusClaimed: user.phoneBonusClaimed, isAdult: require('../services/contentAccess').verifiedAdult(user) };
+    phoneBonusClaimed: user.phoneBonusClaimed, isAdult: require('../services/contentAccess').verifiedAdult(user), heartPrice: config.heartPrice };
 }
 function requireLoggedOutForOtp(req, res, next) {
   if (req.user.phone) return res.status(409).json({

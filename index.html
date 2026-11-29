@@ -1359,7 +1359,7 @@
         <div class="space-y-1.5">
           <h3 class="text-[18px] font-black text-[#fbf7f2]">하트가 부족해요!</h3>
           <p id="heartNeededDesc" class="text-[13.5px] text-[#666666] leading-relaxed">
-            상대방과 대화를 이어가려면 <strong class="text-rose-600">3.7 하트</strong>가 필요합니다.
+            상대방과 대화를 이어가려면 <strong class="text-rose-600" data-heart-cost>3.7 하트</strong>가 필요합니다.
           </p>
         </div>
         <div class="p-3.5 rounded-2xl bg-[#362f29] border border-[#4d4135] text-left text-[12.5px] space-y-1 text-[#d5c8b7]">
@@ -1369,7 +1369,7 @@
           </div>
           <div class="flex justify-between text-[#555]">
             <span>1회 대화 차감</span>
-            <span class="font-bold text-rose-600">-3.7 하트</span>
+            <span class="font-bold text-rose-600" data-heart-cost-deduct>-3.7 하트</span>
           </div>
         </div>
         <p id="heartNeededAuthNotice" class="text-[13px] text-[#78350f] leading-relaxed"></p>
@@ -1765,7 +1765,7 @@
 
   </div>
 
-  <link rel="stylesheet" href="/firstVisit.css?v=20261129-guide"><script src="/firstVisit.js?v=20261129-guide"></script><script src="/journey.js?v=20261104"></script>
+  <link rel="stylesheet" href="/firstVisit.css?v=20261129-guide"><script src="/firstVisit.js?v=20261130-heart-price"></script><script src="/journey.js?v=20261104"></script>
   <script src="/legal.js?v=20261128-terms"></script><script src="/directIdentity.js?v=20261113-consent-popup"></script>
   <link rel="stylesheet" href="/aiReports.css?v=20261108-report-footer"><script src="/aiReports.js?v=20261108-report-footer"></script>
   <script src="messageDelivery.js?v=20261108-history"></script>
@@ -1811,6 +1811,7 @@
     const DEFAULT_MODEL = 'gemini-2.5-flash';
 
     const state = {
+      heartPrice: { current: 3.7, next: null, changeAt: null }, // 서버 설정 하트 가격
       currentChar: null,
       prevCharId: null,     // 방금 스쳐간 직전 상대 ID (다시 부르기 기능용)
       recoverableMatchId: null,
@@ -2352,6 +2353,17 @@
       } catch (e) {}
     }
 
+    // 1회 대화 하트 가격은 서버가 정합니다. 표시는 모두 이 값을 따릅니다.
+    function heartCost() { return Number(state.heartPrice?.current) > 0 ? Number(state.heartPrice.current) : 3.7; }
+    function applyHeartPrice(price) {
+      if (price && Number(price.current) > 0) state.heartPrice = { current: Number(price.current), next: Number(price.next) > 0 ? Number(price.next) : null, changeAt: price.changeAt || null };
+    }
+    function heartPriceNotice() {
+      const p = state.heartPrice;
+      if (!p?.next || !p.changeAt) return '';
+      const d = new Date(p.changeAt), day = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric' }).format(d);
+      return `${day}부터 대화 1회에 ${p.next}하트가 사용돼요.`;
+    }
     function updateAccountAndCreditUI() {
       const savedEntries = Object.values(state.savedRooms);
       const countBadge = document.getElementById('savedCountBadge');
@@ -2371,7 +2383,7 @@
       }
 
       const sendCostEl = document.getElementById('sendHeartCost');
-      if (sendCostEl) { sendCostEl.textContent = state.isVipUnlimited ? '♥ -0' : '♥ -3.7'; sendCostEl.setAttribute('aria-label', state.isVipUnlimited ? '전송 시 하트 차감 없음' : '전송 시 3.7하트 사용'); }
+      if (sendCostEl) { sendCostEl.textContent = state.isVipUnlimited ? '♥ -0' : '♥ -' + heartCost(); sendCostEl.setAttribute('aria-label', state.isVipUnlimited ? '전송 시 하트 차감 없음' : '전송 시 ' + heartCost() + '하트 사용'); }
       const creditEl = document.getElementById('footerCreditText');
       const listCreditEl = document.getElementById('listFooterCreditText');
       const btnFooterSwitch = document.getElementById('btnFooterSwitchVip');
@@ -4029,7 +4041,7 @@
           syncServerConversations();return;
         }
         if(result.state==='waiting')text.textContent='이전 답변을 처리 중일 수 있어요. 잠시 후 상태를 다시 확인해주세요.';
-        else if(result.state==='unconfirmed')text.textContent=`이전 메시지 ${result.candidate.messages.length}개의 답변을 확인하지 못했어요. 다시 요청해 답변을 받으면 ${state.isVipUnlimited?'하트가 차감되지 않아요':'3.7하트가 사용될 수 있어요'}.`;
+        else if(result.state==='unconfirmed')text.textContent=`이전 메시지 ${result.candidate.messages.length}개의 답변을 확인하지 못했어요. 다시 요청해 답변을 받으면 ${state.isVipUnlimited?'하트가 차감되지 않아요':heartCost()+'하트가 사용될 수 있어요'}.`;
         else if(result.state==='failed')text.textContent='이전 요청이 완료되지 않았어요. 대화에 표시된 안내를 확인해주세요.';
         else text.textContent='지금은 이전 답변 상태를 확인하지 못했어요. 잠시 후 다시 확인해주세요.';
         button.textContent=result.state==='unconfirmed'?'답변 다시 요청하기':'상태 다시 확인';button.onclick=()=>check(result.state==='unconfirmed');button.disabled=false;
@@ -4369,7 +4381,7 @@
       if (text.length > 2000) { if(inputError){inputError.textContent='2,000자 이내로 나누어 보내주세요.';inputError.hidden=false;const footer=inputError.closest?.('footer');if(footer&&inputError.getBoundingClientRect().bottom>footer.getBoundingClientRect().bottom)inputError.scrollIntoView({block:'nearest'});} return; }
       if(inputError){inputError.hidden=true;inputError.textContent='';}
       document.getElementById('pendingRecoveryNotice')?.remove();
-      if (!state.isVipUnlimited && state.hearts < 3.7) { openHeartNeededModal(char.name); return; }
+      if (!state.isVipUnlimited && state.hearts < heartCost()) { openHeartNeededModal(char.name); return; }
       if (state.adultGatedTurn && state.adultGatedTurn.charId === char.id) {
         const failedId = state.adultGatedTurn.requestId;
         if (failedId && typeof markUserMessageFailed === 'function') markUserMessageFailed(failedId, '성인인증 필요');
@@ -4790,7 +4802,7 @@
     let roomListPage=1;
     const pendingRoomDeletes=new Set();
     function renderChatRoomsList() {
-      window.AzitWelcome?.render({characters:CHARACTERS,savedRooms:state.savedRooms,hearts:state.hearts,gender:state.matchFilter.gender||'female',onStart:async gender=>{if(state.isMatchingBusy)return {status:'error',message:'대화를 준비하고 있어요. 잠시만 기다려주세요.'};state.matchFilter.gender=gender;localStorage.setItem('azit_user_gender_pref',gender);saveAccountState();return await requestNewRandomMatch(false);}});
+      window.AzitWelcome?.render({characters:CHARACTERS,savedRooms:state.savedRooms,hearts:state.hearts,heartCost:heartCost(),heartNotice:heartPriceNotice(),gender:state.matchFilter.gender||'female',onStart:async gender=>{if(state.isMatchingBusy)return {status:'error',message:'대화를 준비하고 있어요. 잠시만 기다려주세요.'};state.matchFilter.gender=gender;localStorage.setItem('azit_user_gender_pref',gender);saveAccountState();return await requestNewRandomMatch(false);}});
       const recovery=document.getElementById('recoverMatch'),recoverChar=CHARACTERS.find(c=>c.id===state.recoverableMatchId);
       if(recovery){recovery.hidden=!recoverChar;if(recoverChar){document.getElementById('recoverMatchLabel').textContent='직전에 연결한 상대와 대화를 시작할 수 있어요';const button=document.getElementById('recoverMatchButton');button.textContent=recoverChar.name+'님과 대화하기';button.onclick=async()=>{button.disabled=true;const status=document.getElementById('recoverMatchStatus');status.textContent='대화를 준비하고 있어요';try{const result=await requestNewRandomMatch(false,recoverChar.id);status.textContent=result?.status==='error'?result.message:'';}finally{button.disabled=false;}};}}
       const container = document.getElementById('chatRoomsListContainer');
@@ -4953,9 +4965,11 @@
       const modal = document.getElementById('heartNeededModal');
       const desc = document.getElementById('heartNeededDesc');
       if (desc) desc.textContent = forMatch
-        ? '새로운 상대와 대화를 시작하려면 최소 3.7하트가 필요합니다. 하트를 채운 후 다시 매칭해주세요.'
-        : `${charName}님에게 답장을 보내려면 3.7하트가 필요합니다.`;
+        ? `새로운 상대와 대화를 시작하려면 최소 ${heartCost()}하트가 필요합니다. 하트를 채운 후 다시 매칭해주세요.`
+        : `${charName}님에게 답장을 보내려면 ${heartCost()}하트가 필요합니다.`;
       document.getElementById('heartNeededCurrent').textContent = `${state.hearts || 0} 하트`;
+      const deduct = document.querySelector('[data-heart-cost-deduct]');
+      if (deduct) deduct.textContent = `-${heartCost()} 하트`;
       document.getElementById('heartNeededAuthNotice').textContent = state.verifiedPhone
         ? '하트를 충전하면 대화를 이어가거나 새로운 상대를 만날 수 있습니다.'
         : '휴대폰 번호를 연동하면 첫 인증 시 100하트를 무료로 받습니다. 번호 연동 전에는 결제할 수 없습니다.';
@@ -5966,6 +5980,7 @@
     function updateMatchAccess(access) {
       if(Array.isArray(access.metCharIds))state.metCharIds=[...new Set([...state.metCharIds,...access.metCharIds])];
       if (typeof access.heartsRemaining === 'number') state.hearts = state.credits = access.heartsRemaining;
+      applyHeartPrice(access.heartPrice);
       if (access.heartExpiry) state.heartExpiry = access.heartExpiry;
       if (typeof access.isVipUnlimited === 'boolean') state.isVipUnlimited = access.isVipUnlimited;
       if ('phone' in access) state.verifiedPhone = access.phone ? formatPhoneInput(access.phone) : '';
@@ -5989,7 +6004,7 @@
           const access = await ApiClient.getMatchEligibility();
           updateMatchAccess(access);
           if (!access.canMatch) { openHeartNeededModal('상대방', true); return; }
-        } else if (!state.isVipUnlimited && state.hearts < 3.7) {
+        } else if (!state.isVipUnlimited && state.hearts < heartCost()) {
           openHeartNeededModal('상대방', true); return;
         }
         const remain = getRemainingMatchCooldown();
@@ -6322,6 +6337,7 @@
         }
         state.recoverableMatchId=data.recoverableMatchId||null;
         if(typeof data.user?.hearts==='number')state.hearts=state.credits=data.user.hearts;
+        applyHeartPrice(data.user?.heartPrice);
         if(data.user?.dailyFreeAwarded) openDailyHeartModal(data.user.dailyFreeAmount || 10);
         saveAccountState();renderChatRoomsList();updateChatListBadges();
         if(data.syncVersion) conversationSyncVersions.set(room, data.syncVersion);
@@ -6373,6 +6389,7 @@
       state.prevCharId = data.prevCharId || null;
       state.recoverableMatchId = data.recoverableMatchId || null;
       state.hearts = data.user.hearts;
+      applyHeartPrice(data.user.heartPrice);
       state.heartExpiry = data.user.heartExpiry || null;
       state.credits = data.user.hearts;
       state.isVipUnlimited = Boolean(data.user.isVipUnlimited);
