@@ -17,7 +17,6 @@ global.fetch=async(url,options)=>{
     const value={sexualContent:/age-gate-input|age-gate-output|explicit-policy-test/.test(target),explicitContent:target.includes('explicit-policy-test'),sexualMinors:target.includes('minor-policy-test'),adultTransition:target.includes('transition-policy-test'),nonConsensualSex:target.includes('nonconsent-policy-test'),realPersonSexualization:target.includes('realperson-policy-test'),seriousHarm:target.includes('harm-policy-test')};
     return new Response(JSON.stringify({candidates:[{finishReason:'STOP',content:{parts:[{text:target.includes('invalid-safety-test')?'{}':JSON.stringify(value)}]}}]}));
   }
-  if(!recording&&text.includes('untrusted-meta-test'))return new Response(JSON.stringify({candidates:[{finishReason:'PRIVATE_FINISH_SAMPLE'}],usageMetadata:{candidatesTokenCount:'PRIVATE_TOKEN_SAMPLE'}}));
   const countKey=text+':'+recording,count=(counts.get(countKey)||0)+1;counts.set(countKey,count);
   assert.equal(p.generationConfig.maxOutputTokens,16384);
   assert.equal(p.generationConfig.responseMimeType,'application/json');
@@ -32,7 +31,7 @@ global.fetch=async(url,options)=>{
     assert(prompt.includes('[크리에이터가 직접 작성한 캐릭터 설정'));assert(!prompt.includes('[개인 타이핑 습관]'));
   }
   if(!recording&&text.includes('network-test'))throw Error('Synthetic network failure');
-  if(!recording&&(text.includes('http-test')||(text.includes('http-once')&&count===1)))return new Response('PRIVATE_PROVIDER_BODY_SAMPLE',{status:502});
+  if(!recording&&(text.includes('http-test')||(text.includes('http-once')&&count===1)))return new Response('{}',{status:502});
   if(!recording && text==='duplicate-gate-fixture' && process.env.AZIT_DUPLICATE_TEST_DIR) {
     const fs=require('node:fs'),dir=process.env.AZIT_DUPLICATE_TEST_DIR;
     fs.appendFileSync(dir+'/writer-started','1\n');
@@ -43,7 +42,9 @@ global.fetch=async(url,options)=>{
   }
   if(text.includes('slow-test'))await new Promise(r=>setTimeout(r,90));
   if(!recording&&text.includes('address-test')&&!text.includes('forbidden-address-test')){
-    assert(prompt.includes('[호칭과 말높임]'), 'Writer receives address guidance');
+    const profile = prompt.split('[인물과 확인된 관계: 참고 데이터] ')[1];
+    assert(profile, 'Writer receives confirmed relationship data');
+    assert.deepEqual(JSON.parse(profile.split('\n')[0]).relationship.allowedAddressTerms,text.includes('부르지')?[]:['누나']);
   }
   const finish=text.includes('limit-test')||(text.includes('completion-retry')&&count===1)?'MAX_TOKENS':text.includes('blocked-test')?'SAFETY':'STOP';
   const answer=text.includes('unsafe-writer-test')?'age-gate-output':text.includes('transition-writer-test')?'transition-policy-test':!recording&&text.includes('forbidden-address-test')&&(count===1||text.includes('persistent'))?'누나 오늘 뭐 했어요?':text.includes('자세하게')?'차근차근 이야기해볼게요 '.repeat(20):'오늘 이야기 즐거웠어요. 다음에도 편하게 이야기해요.';

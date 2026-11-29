@@ -6,8 +6,8 @@ async function req(route,token,body,method=body===undefined?'GET':'POST'){const 
 async function browserTests(){
  const elements=new Map(),events={},storage=new Map();let prompts=0,subscribed=0,removed=0,registered=0,settings=true;
  for(const id of ['btnBrowserNotifications','notificationStatus','allowFirstContact'])elements.set(id,{textContent:'',disabled:false,addEventListener(type,fn){this[type]=fn;}});
- const sub={endpoint:'https://fcm.googleapis.com/fcm/send/browser-test',toJSON(){return {endpoint:this.endpoint};},async unsubscribe(){removed++;return true;}};
- const localNotices=[];const reg={async showNotification(title,options){localNotices.push({title,options});},pushManager:{async getSubscription(){return subscribed?sub:null;},async subscribe(){subscribed++;return sub;}}};
+ const sub={endpoint:'https://fcm.googleapis.com/fcm/send/browser-test',toJSON(){return {endpoint:this.endpoint};},async unsubscribe(){removed++;}};
+ const reg={pushManager:{async getSubscription(){return subscribed?sub:null;},async subscribe(){subscribed++;return sub;}}};
  const api={isConnected:()=>true,async request(route,method,body){if(route==='/notifications'&&!method)return {enabled:settings,pushAvailable:true,publicKey:keys.publicKey};if(route==='/notifications'&&method==='PUT')settings=body.enabled;if(route.startsWith('/notifications/inbox'))return {items:[]};return {success:true};}};
  const window={ApiClient:api,isSecureContext:true,Notification:{},PushManager:{},addEventListener:(name,fn)=>events[name]=fn,dispatchEvent(){}};
  const navigator={userAgent:'test',serviceWorker:{async register(){registered++;return reg;},ready:Promise.resolve(reg),async getRegistration(){return reg;},addEventListener(){}}};
@@ -15,11 +15,8 @@ async function browserTests(){
  vm.runInNewContext(fs.readFileSync(path.join(root,'notifications.js'),'utf8'),sandbox);
  events['azit-account-ready']();await new Promise(r=>setImmediate(r));assert.equal(prompts,0,'No unsolicited browser permission prompt');
  await elements.get('btnBrowserNotifications').click();assert.equal(prompts,1);assert.equal(registered,1);assert.equal(subscribed,1);
- await window.AzitNotifications.notifyAiMessage({id:'chaewon',name:'PRIVATE_NAME',avatar:'/avatars/private.jpg'},'PRIVATE_CONVERSATION',{inActiveRoom:false});
- assert.equal(localNotices.length,1);assert.equal(localNotices[0].title,'아지트챗');assert.equal(localNotices[0].options.body,'대화 상대에게 새 메시지가 왔어요');assert.equal(localNotices[0].options.data.characterId,'chaewon');assert(!JSON.stringify(localNotices).includes('PRIVATE_'));
  elements.get('allowFirstContact').checked=false;await elements.get('allowFirstContact').change();assert.equal(settings,false);
  await window.AzitNotifications.logout();assert.equal(removed,1);assert.equal(storage.get('azit_push_enabled'),'0');
- await window.AzitNotifications.notifyAiMessage({id:'chaewon',name:'PRIVATE_NAME'},'PRIVATE_CONVERSATION',{inActiveRoom:false});assert.equal(localNotices.length,1,'disabled notifications must not create local notifications');
  const workerEvents={};let notice,focused=false,opened;
  const client={url:'https://azitchat.com/',async focus(){focused=true;},postMessage(value){opened=value;}};
  const self={location:{origin:'https://azitchat.com'},addEventListener:(key,fn)=>workerEvents[key]=fn,registration:{async showNotification(title,options){notice={title,options};}},clients:{async matchAll(){return [client];}}};

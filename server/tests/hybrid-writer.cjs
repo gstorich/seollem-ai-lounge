@@ -16,7 +16,9 @@ global.fetch=async(url,options)=>{
  }
  if(String(url).startsWith('https://generativelanguage.googleapis.com/')){
   const p=JSON.parse(options.body),prompt=p.systemInstruction.parts[0].text;
-  const isWriter=!prompt.includes('[콘텐츠 안전 분류 전용]')&&!prompt.includes('[기억 기록 전용]');
+  // Writer calls start with the access policy; memory recording and the draft
+  // reviewer are analysis calls that also run in venice mode.
+  const isWriter=prompt.startsWith('[서버 콘텐츠 접근 정책]');
   if(isWriter){
    const text=p.contents.filter(m=>m.role==='user').at(-1).parts[0].text;
    geminiWriters.push({text,prompt});

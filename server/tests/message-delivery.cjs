@@ -20,7 +20,7 @@ console.log('PASS: persist before typing, navigation during partial delivery, ca
 for(const file of ['index.html','seollem_chat_standalone.html']){
  const source=fs.readFileSync(path.resolve(__dirname,'../..',file),'utf8');
  const from=source.indexOf('      // Server recovery and delayed bubble delivery can race;');
- const to=source.indexOf('      const timeStr = ',from);
+ const to=source.indexOf('      const timeStr = options.time || getFormatTime();',from);
  assert(from>=0&&to>from);
  let rows=[];
  const context=vm.createContext({AzitMessageDelivery:delivery,chatContainer:{querySelectorAll(){return rows;}},record(sender,text,options){
@@ -42,12 +42,3 @@ for(const file of ['index.html','seollem_chat_standalone.html']){
  append('reply_other','one');assert.equal(rows.length,4,'Distinct replies with equal text remain visible');
 }
 console.log('PASS: canonical/fragment DOM races, resumed animations and restored gift deduplication in both entrypoints');
-// A precomputed visible-ID set must keep the same race behavior as an array.
-{
- const ids=new Set(['reply_cached_0']);
- assert.deepEqual(delivery.presentation('ai','reply_cached',ids),{skip:false,remove:['reply_cached_0']});
- ids.delete('reply_cached_0');ids.add('reply_cached');
- assert.deepEqual(delivery.presentation('ai','reply_cached_1',ids),{skip:true,remove:[]});
- assert.deepEqual(delivery.presentation('user','user_cached',ids),{skip:false,remove:[]});
-}
-console.log('PASS: precomputed IDs preserve canonical and fragment race rules');

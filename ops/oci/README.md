@@ -17,9 +17,7 @@ or rolling back; verify both scheduled jobs after a runtime change. A rollback
 must deliberately restore compatible drop-ins and the backup setting as well
 as the application release. A successful process restart alone does not prove
 the next archive or backup job succeeded. Node's 22.x support ends in April
-2027, so plan and test a supported replacement before then. For an existing
-installation, `deploy.sh` stops if it cannot verify the backup service's
-`AZIT_NODE_BIN`, rather than silently running an older shared Node runtime.
+2027, so plan and test a supported replacement before then.
 
 - URL: https://seollem.158.180.93.165.nip.io
 - Releases: `/opt/seollem-ai-lounge/releases/<label>`
@@ -28,7 +26,6 @@ installation, `deploy.sh` stops if it cannot verify the backup service's
 - SQLite database: `/var/lib/seollem-ai-lounge/seollem.sqlite` (WAL, transactional writes)
 - Legacy JSON: imported once without overwriting the original
 - Backups: `/var/backups/seollem-ai-lounge`, daily timer, 3 days locally; encrypted R2 upload is verified by read-back when configured.
-- Before an upload and again before release installation, `deploy.sh` checks available space on `/tmp` and the release volume against the estimated transfer size plus dependency and 2 GiB safety reserves. This is a conservative snapshot, not reserved space, an OCI quota check, or a guarantee against concurrent disk growth. On failure it stops without activating a release; a failed upload may leave its temporary directory for operator review.
 - TLS: Certbot webroot `/var/www/seollem-acme`
 
 Gemini is configured in the server environment with the service-specific

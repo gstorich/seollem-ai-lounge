@@ -1,16 +1,22 @@
 (function(root){
   'use strict';
-  function typingDuration(text,random=Math.random){
+  // Stable pacing per character; emotion and thinking are lightweight cues.
+  function typingProfile(characterId){
+    let hash=0;for(const ch of String(characterId||''))hash=(hash*31+ch.codePointAt(0))>>>0;
+    return {msPerChar:45+(hash%21),typoHabit:hash%3};
+  }
+  function emotionBurst(text){return /헐|어머|대박|미쳤|설레|두근|화나|짜증|어떡|뭐야.{0,3}[!?]|[!?]{2,}|[ㅋㅎ]{4,}/u.test(String(text||''));}
+  function needsThought(text){return /고민|어떻게\s*생각|어떡해야|어떻게\s*해야|진지하게|결정해야|걱정돼|어려운\s*문제|상담/u.test(String(text||''));}
+  function typingDuration(text,random=Math.random,context={}){
     const content=String(text||'').trim();
     const characters=Array.from(content.replace(/\s/g,'')).length;
     const pauses=(content.match(/[,.!?。…\n]/g)||[]).length*50;
-    // 말짧은 간결형("ㅎㅇ", "안녕", "뭐해", "ㅇㅇ" 등 3자 이하 초단문)은 초고속 메신저 타속 (180~350ms)
-    if (characters <= 3) {
-      const base = 160 + characters * 35 + (random() * 50);
-      return Math.round(Math.min(350, Math.max(180, base)));
-    }
-    // 일반 문장 (글자당 45~65ms, 기본 400ms, 최소 600ms, 최대 10000ms)
-    return Math.round(Math.min(10000,Math.max(600,400+characters*(45+random()*20)+pauses)));
+    const profile=typingProfile(context.characterId);
+    const excited=emotionBurst(context.fullText||content);
+    const multiplier=excited?0.60:1;
+    const thought=needsThought(context.userText)?1200+random()*700:0;
+    if(characters<=3&&!thought)return Math.round(Math.max(180,Math.min(350,160+characters*35+random()*50)));
+    return Math.round(Math.min(10000,Math.max(600,400+characters*(profile.msPerChar+random()*10)*multiplier+pauses+thought)));
   }
   function remainingDelay(text,elapsed=0,random=Math.random,context={}){
     const spent = Math.max(0, elapsed);
@@ -25,34 +31,21 @@
   // Keep later bubbles distinct and retain variation by length and delivery tone.
   function subsequentBubbleDelay(text,random=Math.random,context={}){
     const characters = Array.from(String(text || '').trim().replace(/\s/g,'')).length;
-    return Math.round(Math.min(850, Math.max(320, 260 + characters * (12 + random() * 10))));
+    const profile = typingProfile(context.characterId);
+    const fast = emotionBurst(context.fullText || text);
+    const pace = (profile.msPerChar + random() * 10) * (fast ? 0.55 : 1);
+    return Math.round(Math.min(fast ? 550 : 850, Math.max(fast ? 180 : 320, 225 + characters * pace * 0.45)));
   }
   // 실제 카카오톡처럼 1~3개의 자연스럽고 온전한 말풍선 호흡으로 분할 (상황에 따라 1개, 2개, 3개 가변)
   function splitIntoRealisticBubbles(text, options = {}) {
     const raw = String(text || '').trim();
     if (!raw) return [];
-    // 20자 이하의 단문이나 단일 호흡은 쪼개지 않고 1개로 깔끔하게 전송
-    if (raw.length <= 20) return [raw];
-
-    // 1. 줄바꿈 분할 (최대 3개까지 자연스러운 호흡으로 허용)
+    // 모델이 명시한 줄바꿈은 짧은 메시지라도 각각의 자연스러운 전송으로 표시합니다.
     if (raw.includes('\n')) {
-      const lines = raw.split(/\r?\n+/).map(s => s.trim()).filter(Boolean);
-      if (lines.length > 1) {
-        const result = [];
-        for (const line of lines) {
-          if (result.length > 0 && (result[result.length - 1].length < 8 || line.length < 4)) {
-            result[result.length - 1] += ' ' + line;
-          } else if (result.length >= 3) {
-            result[result.length - 1] += ' ' + line;
-          } else {
-            result.push(line);
-          }
-        }
-        if (result.length > 1) {
-          return result;
-        }
-      }
+      const lines=raw.split(/\r?\n+/).map(s=>s.trim()).filter(Boolean);
+      if(lines.length>1) return lines.length<=3?lines:[lines[0],lines[1],lines.slice(2).join(' ')];
     }
+    if (raw.length <= 20) return [raw];
 
     // 2. 명확한 종결 구두점(. ! ?) 뒤 공백 기준 분할 (상황에 따라 1~3개)
     // 말줄임표(...) 중간이나 감탄사 직후는 호흡이므로 자르지 않고, 온전한 단일 구두점 뒤에서만 분할
@@ -94,10 +87,22 @@
       }
     }
 
+    // A long unpunctuated reply can still be sent in readable breaths.
+    // Break only at whitespace, never inside a word, and preserve all text.
+    if(raw.length>70){
+      const parts=[];let remaining=raw;
+      while(remaining.length>55&&parts.length<2){
+        let cut=remaining.lastIndexOf(' ',45);
+        if(cut<18)cut=remaining.indexOf(' ',45);
+        if(cut<18||cut>=remaining.length-5)break;
+        parts.push(remaining.slice(0,cut).trim());remaining=remaining.slice(cut).trim();
+      }
+      if(parts.length&&remaining){parts.push(remaining);return parts;}
+    }
     return [raw];
   }
   function giftBubbleDelay(index,random=Math.random){return index===0?0:Math.round(90+random()*100);}
-  const api={giftBubbleDelay,typingDuration,remainingDelay,greetingRemainingDelay,subsequentBubbleDelay,splitIntoRealisticBubbles};
+  const api={giftBubbleDelay,typingProfile,emotionBurst,needsThought,typingDuration,remainingDelay,greetingRemainingDelay,subsequentBubbleDelay,splitIntoRealisticBubbles};
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.AzitChatTiming=api;
 })(typeof window==='object'?window:this);

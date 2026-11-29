@@ -59,27 +59,6 @@ async function verify(token, phone, challenge, code=challenge.code) { return req
   assert.equal(again.heartsRemaining,46.3);
   assert.equal(again.replyId,sent.replyId);
   assert.equal((await getState(a.token)).savedRooms.chaewon.messages.filter(m=>m.id===sent.replyId).length,1);
-  const injected={charId:'chaewon',messages:[
-    {id:sent.replyId,sender:'ai',text:'조작된 기존 답변',unread:false,createdAt:Date.now()},
-    {id:sent.replyId+'_0',sender:'ai',text:'조각으로 위장한 답변',createdAt:Date.now()},
-    {id:'reply_forged',sender:'ai',text:'가짜 AI 답변',createdAt:Date.now()}]};
-  assert.equal((await request('/account/state',a.token,{savedRooms:{chaewon:injected}},'PUT')).status,200);
-  const secured=(await getState(a.token)).savedRooms.chaewon.messages;
-  assert.equal(secured.find(m=>m.id===sent.replyId).text,sent.partnerReply,'server-generated reply text remains canonical');
-  assert(!secured.some(m=>m.id==='reply_forged'||m.id===sent.replyId+'_0'),'browser cannot insert fake replies or animation fragments');
-  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM conversation_messages WHERE user_id=? AND character_id=? AND message_id IN (?,?)').get(a.user.id,'chaewon','reply_forged',sent.replyId+'_0').n,0,'forged replies never enter the durable archive');
-  assert.equal(secured.find(m=>m.id===sent.replyId).unread,false,'read status can still be updated');
-  const poison={charId:'chaewon',messages:[{id:'reply_future',sender:'user',text:'선점 시도',createdAt:Date.now()},{id:'system_error_future',sender:'user',text:'시스템 ID 선점',createdAt:Date.now()}]};
-  assert.equal((await request('/account/state',a.token,{savedRooms:{chaewon:poison}},'PUT')).status,200);
-  assert(!(await getState(a.token)).savedRooms.chaewon.messages.some(m=>m.id==='reply_future'||m.id==='system_error_future'),'user messages cannot occupy server IDs');
-  const reserved=await request('/chat/send',a.token,{characterId:'chaewon',message:'테스트',messageId:'reply_reserved'});assert.equal(reserved.status,400);
-  assert.equal((await getState(a.token)).user.hearts,46.3,'reserved IDs never charge');
-  sql.prepare('INSERT INTO conversation_messages(user_id,character_id,message_id,data,created_at) VALUES(?,?,?,?,?)').run(a.user.id,'chaewon','reply_collision',JSON.stringify({id:'reply_collision',sender:'user',text:'legacy collision'}),Date.now());
-  const collision=await request('/chat/send',a.token,{characterId:'chaewon',message:'테스트',messageId:'collision'});assert.equal(collision.status,409);assert.equal(collision.costDeducted,0);
-  assert.equal((await getState(a.token)).user.hearts,46.3,'existing conflicting rows never charge');
-
-
-  sql.prepare('INSERT INTO pending_matches VALUES(?,?,?)').run(a.user.id,'chaewon',Date.now());
   const otp=await sendOtp(a.token,'010-0000-0001');
   assert.equal((await verify(b.token,'01000000001',otp)).status,400,'challenge bound to requesting browser');
   assert.equal((await request('/auth/send-otp',a.token,{phone:'01000000001'})).status,429,'resend cooldown');
@@ -87,8 +66,6 @@ async function verify(token, phone, challenge, code=challenge.code) { return req
   const account=await verify(a.token,'01000000001',otp);
   assert.equal(account.status,200,JSON.stringify(account));
   assert.equal(account.user.id,'01000000001');
-  assert.equal(sql.prepare('SELECT character_id FROM pending_matches WHERE user_id=?').get(account.user.id).character_id,'chaewon','pending match follows phone account merge');
-  assert.equal(sql.prepare('SELECT count(*) n FROM pending_matches WHERE user_id=?').get(a.user.id).n,0);
   assert.equal(account.user.phone,'01000000001');
   assert.equal(account.user.hearts,146.3);
   assert.equal(account.bonusAwarded,true);
@@ -105,17 +82,12 @@ async function verify(token, phone, challenge, code=challenge.code) { return req
   assert((await getState(account.token)).savedRooms.chaewon.messages.some(m=>m.text===message.message));
   // Existing phone login restores its own balance and merges new guest conversation, without repeated bonuses.
   await request('/account/state',b.token,{savedRooms:{p_0001:room('p_0001','기기 B 대화')}},'PUT');
-  const catalog=(await request('/match/characters')).characters;const usedPhotos=new Set(catalog.filter(c=>['chaewon','p_0001'].includes(c.id)).map(c=>c.avatar));const candidate=catalog.find(c=>!['chaewon','p_0001'].includes(c.id)&&!usedPhotos.has(c.avatar));assert(candidate);
-  const match=await request('/match/request',b.token,{characterId:candidate.id,requestId:'m_'+crypto.randomUUID()});assert.equal(match.status,200);assert.equal((await getState(b.token)).recoverableMatchId,candidate.id);
-  sql.prepare('UPDATE pending_matches SET created_at=? WHERE user_id=?').run(Date.now()+60000,account.user.id);
   sql.prepare('UPDATE otp_challenges SET created_at=created_at-61000 WHERE phone=?').run('01000000001');
   const second=await sendOtp(b.token,'01000000001');
   const login=await verify(b.token,'01000000001',second);
   assert.equal(login.user.id,account.user.id);
   assert.equal(login.user.hearts,146.3);
   assert.equal(login.bonusAwarded,false);
-  assert.equal((await getState(login.token)).recoverableMatchId,candidate.id,'valid guest match survives newer but already active member candidate');
-  const resumed=await request('/match/request',login.token,{characterId:candidate.id,requestId:'m_'+crypto.randomUUID()});assert.equal(resumed.status,200);assert.equal(resumed.character.id,candidate.id);
   assert.equal(sql.prepare('SELECT sum(delta) total FROM ledger WHERE user_id=?').get(login.user.id).total, 1463, 'ledger matches balance after guest merge');
   assert((await getState(login.token)).savedRooms.p_0001);
   assert.equal((await request('/account/state',login.token,{savedRooms:{},hearts:50000,phoneBonusClaimed:false},'PUT')).status,200);

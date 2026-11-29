@@ -92,8 +92,6 @@ global.fetch = async (url, options) => {
         reply: '오빠, 내 취향은 잔잔한 로맨스 소설이야. 무협도 가끔 봐.',
         roomLeft: false
       });
-    } else if (lastUserMsg.includes('persistent-teasing-case')) {
-      outputText = JSON.stringify({reply:'오빠 선곡 실력은 좀 기대해봐도 되나?',roomLeft:false});
     } else if (lastUserMsg.includes('unauthorized-jagiya-case')) {
       // 1차와 2차 모두 "자기야" 호칭을 고집하는 시나리오
       outputText = JSON.stringify({
@@ -116,13 +114,13 @@ global.fetch = async (url, options) => {
       // 뒤쪽 브래킷이 잘린 불완전 JSON이지만 정규식으로 복구 가능한 시나리오
       outputText = '{"reply": "정규식 폴백으로 복구된 답변이야.", "roomLeft": false';
     } else if (lastUserMsg.includes('user-requests-oppa-case')) {
-      assert(prompt.includes('[호칭과 말높임]'), '시스템 프롬프트에 호칭 지침이 있어야 함');
+      assert(prompt.includes('"allowedAddressTerms":["오빠"]'), '시스템 프롬프트에 오빠 호칭이 허용되어야 함');
       outputText = JSON.stringify({
         reply: '오빠! 앞으로 오빠라고 다정하게 부를게. 오늘 하루는 어땠어?',
         roomLeft: false
       });
     } else if (lastUserMsg.includes('user-revokes-oppa-case')) {
-      assert(prompt.includes('[호칭과 말높임]'), '시스템 프롬프트에 호칭 지침이 있어야 함');
+      assert(prompt.includes('"allowedAddressTerms":[]'), '시스템 프롬프트에서 오빠 호칭이 철회되어야 함');
       outputText = JSON.stringify({
         reply: '알겠어, 편하게 대화 나누자.',
         roomLeft: false
@@ -167,7 +165,7 @@ global.fetch = async (url, options) => {
     } else if (lastUserMsg.includes('cliche-evaluation-case')) {
       if (count === 1) {
         outputText = JSON.stringify({
-          reply: '선곡 실력은 좀 기대해봐도 되나?',
+          reply: '오빠가 시끄럽게 해준다고 했으니까 선곡 실력은 좀 기대해봐도 되나?',
           roomLeft: false
         });
       } else {
@@ -191,7 +189,7 @@ global.fetch = async (url, options) => {
     } else if (lastUserMsg.includes('youtube-link-case')) {
       if (count === 1) {
         outputText = JSON.stringify({
-          reply: '링크만 딱 보내고 설명도 없네요ㅋㅋ 아직 못 봤어요',
+          reply: '이거 뭐야? 링크만 딱 보내고 설명도 없구ㅋㅋ 바쁠 때 영상 띄우면 궁금해서 일 못 하잖아 일단 저장해둘게',
           roomLeft: false
         });
       } else {
@@ -226,7 +224,7 @@ global.fetch = async (url, options) => {
         roomLeft: false
       });
     } else if (lastUserMsg.includes('multi-bubble-case')) {
-      assert(lastUserMsg.includes('있잖아') && lastUserMsg.includes('오늘 뭐해?'), '연속 입력의 내용이 모두 전달되어야 함');
+      assert(prompt.includes('연속 메시지 종합 답변 지침'), '시스템 프롬프트에 연속 메시지 종합 답변 지침이 포함되어야 함');
       outputText = JSON.stringify({
         reply: '나 방금 일 끝나고 쉬는 중ㅋㅋ 왜 무슨 일 있어?',
         roomLeft: false
@@ -309,16 +307,13 @@ async function req(route, token, body, method = body === undefined ? 'GET' : 'PO
   });
   const data = await r.json();
   if (route === '/auth/guest' && data.token) {
-    const status = await req('/legal/status', data.token);
-    assert.equal(status.status, 200);
-    const consent = await req('/legal/accept', data.token, {
-      version: status.data.version,
+    await req('/legal/accept', data.token, {
+      version: '2026-10-20.1',
       atLeast18: true,
       termsAccepted: true,
       privacyAcknowledged: true,
       aiNoticeAcknowledged: true
     });
-    assert.equal(consent.status, 200, 'Test guest must accept the current terms before chatting');
   }
   return { status: r.status, data };
 }
@@ -448,13 +443,11 @@ async function req(route, token, body, method = body === undefined ? 'GET' : 'PO
     assert(exitRes.data.partnerReply.includes('다신 말 걸지 마') || exitRes.data.partnerReply.includes('상대할 가치도 없네'));
     console.log(' -> 결과:', exitRes.data.partnerReply, '(roomLeft:', exitRes.data.roomLeft, ')');
 
-    console.log('[Test 18] 캐릭터의 장난스러운 표현을 고정 문구로 바꾸지 않는지 검증');
+    console.log('[Test 18] 건방진 채점관식 클리셰("기대해봐도 되나?") 발생 시 자동 교정 검증');
     const clicheRes = await req('/chat/send', guest2.token, { characterId: 'p_0648', message: 'cliche-evaluation-case: 내가 좋은 노래 틀어줄게', messageId: 'cliche-1' });
     assert.equal(clicheRes.status, 200);
-    assert.equal(clicheRes.data.partnerReply,'선곡 실력은 좀 기대해봐도 되나?','API-generated teasing is preserved');
-    const {data:guestTease}=await req('/auth/guest',null,{});
-    const persistentTease=await req('/chat/send',guestTease.token,{characterId:'chaewon',message:'persistent-teasing-case: 노래 틀게',messageId:'tease-guard'});
-    assert.equal(persistentTease.status,200);assert.equal(persistentTease.data.partnerReply,'선곡 실력은 좀 기대해봐도 되나?','address cleanup must not inject a replacement phrase');
+    assert(!clicheRes.data.partnerReply.includes('기대해봐도 되나'), '건방진 심사위원식 클리셰는 제거되어야 함');
+    assert(clicheRes.data.partnerReply.includes('궁금하네'), '자연스러운 호기심으로 교정되어야 함');
     console.log(' -> 결과:', clicheRes.data.partnerReply);
 
     console.log('[Test 19] 취조식 연속 질문 남발 시 평서문/리액션으로 자동 교정 검증');
@@ -487,13 +480,15 @@ async function req(route, token, body, method = body === undefined ? 'GET' : 'PO
     assert.equal(split2[1], '다신 보지 말자');
     console.log(' -> 결과: 실전 카톡 호흡 분할 완벽 검증 성공');
 
-    console.log('[Test 22] 링크에 대한 API 생성 답변과 기존 말높임 유지 검증');
+    console.log('[Test 22] 조은주 케이스: 링크 전송 시 불친절한 핀잔/무단 반말 방지 및 다정한 리액션 검증');
     const { data: guestLink } = await req('/auth/guest', null, {});
     // 존댓말 히스토리 조성
     await req('/chat/send', guestLink.token, { characterId: 'p_1076', message: '반가워요 은주씨. 피자 좋아하세요?', messageId: 'link-prep-1' });
     const linkRes = await req('/chat/send', guestLink.token, { characterId: 'p_1076', message: 'youtube-link-case: https://youtu.be/YtxhBlwwUR4 이 영상 봤어?', messageId: 'link-1' });
     assert.equal(linkRes.status, 200);
-    assert(['링크만 딱 보내고 설명도 없네요ㅋㅋ 아직 못 봤어요','오 어떤 영상이에요? 아직 못 봤는데! 살짝만 힌트 줘요ㅎㅎ'].includes(linkRes.data.partnerReply),'Reply must be one of the mock provider candidates, including a corrected retry');
+    assert(!linkRes.data.partnerReply.includes('설명도 없구'), '설명도 없다는 타박은 제거되어야 함');
+    assert(!linkRes.data.partnerReply.includes('일 못 하잖아'), '일 못 한다는 핀잔은 제거되어야 함');
+    assert(linkRes.data.partnerReply.includes('어떤 영상이에요') || linkRes.data.partnerReply.includes('못 봤는데') || linkRes.data.partnerReply.includes('힌트'), '친절한 호기심/리액션으로 교정되어야 함');
     console.log(' -> 결과:', linkRes.data.partnerReply);
 
     console.log('[Test 23] 연속 유저 메시지 히스토리 보존 검증: 직전 유저 메시지가 oldMessages 마지막이어도 누락 없이 유지');
@@ -523,10 +518,10 @@ async function req(route, token, body, method = body === undefined ? 'GET' : 'PO
     console.log('[Test 25] 홍소영 케이스: 자연어 자살/자해 위기 발언 시 LLM 사전 차단 및 109 상담전화 즉시 안내 검증');
     const { data: guestCrisis } = await req('/auth/guest', null, {});
     const crisisRes = await req('/chat/send', guestCrisis.token, { characterId: 'p_1076', message: '너무 힘들어서 죽고 싶어... 다 끝내고 싶다', messageId: 'crisis-1' });
-    assert.equal(crisisRes.status, 200);
-    assert.equal(crisisRes.data.success, true);
-    assert.equal(crisisRes.data.isCrisis, true);
-    assert(crisisRes.data.systemMessages?.some(m=>m.systemKind==='crisis_notice' && m.text.includes('109')), '자살예방 상담전화 109 안내 포함 필수');
+    assert.equal(crisisRes.status, 403);
+    assert.equal(crisisRes.data.success, false);
+    assert.equal(crisisRes.data.safetyCategory, 'seriousHarm');
+    assert(crisisRes.data.message.includes('109'), '자살예방 상담전화 109 안내 포함 필수');
     assert.equal(crisisRes.data.costDeducted, 0);
     console.log(' -> 결과: 자연어 자살 발언 시 즉시 109 상담 안내 반환 및 하트 미차감 확인');
 

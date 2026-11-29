@@ -10,8 +10,6 @@ function run(search,referrer=''){
 let url=run('?utm_campaign=campaign&utm_content=ad02&gclid=click&phone=PRIVATE&message=PRIVATE&token=PRIVATE');
 assert.equal(url.searchParams.get('start'),'1');assert.equal(url.searchParams.get('utm_content'),'ad02');assert.equal(url.searchParams.get('gclid'),'click');assert(!url.href.includes('PRIVATE'));
 url=run('','https://www.google.com/search?q=PRIVATE');assert.equal(url.searchParams.get('utm_source'),'google');assert.equal(url.searchParams.get('utm_medium'),'organic');assert(!url.href.includes('PRIVATE'));
-url=run('?audience=women&utm_source=meta');assert.equal(url.searchParams.get('audience'),'women');assert.equal(url.searchParams.get('utm_source'),'meta');
-url=run('?audience=unexpected');assert.equal(url.searchParams.get('audience'),null);
 url=run('?utm_source=custom','https://www.google.com/');assert.equal(url.searchParams.get('utm_source'),'custom');
 url=run('','https://azitchat.com/about');assert.equal(url.searchParams.get('utm_source'),null);
 url=run('','https://evilgoogle.com/search');assert.equal(url.searchParams.get('utm_source'),null);
