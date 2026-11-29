@@ -1,0 +1,24 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'azit-read-race-'));
+Object.assign(process.env,{NODE_ENV:'test',DATABASE_FILE:path.join(dir,'legacy.json'),SQLITE_FILE:path.join(dir,'db.sqlite'),AZIT_ARCHIVE_KEY:crypto.randomBytes(32).toString('hex')});
+const db=require('../services/dbService'),storage=require('../services/objectStorage'),archive=require('../services/conversationArchive'),exporter=require('../services/accountExport');
+const objects=new Map();let release,started;storage.configured=()=>true;
+storage.putVerified=async(key,bytes)=>{objects.set(key,Buffer.from(bytes));return {sha256:storage.hash(bytes)};};
+storage.get=async key=>{started();await new Promise(resolve=>release=resolve);return objects.get(key);};
+(async()=>{const realNow=Date.now;try{
+ const instant=realNow();Date.now=()=>instant;
+ db.createUser({id:'race'});db.deleteRoom('race','chaewon');db.reopenRoom('race','chaewon');
+ const first=db.sql.prepare('SELECT deleted_at FROM room_deletions WHERE user_id=? AND character_id=?').get('race','chaewon').deleted_at;
+ db.appendMessages('race','chaewon',[{id:'before',sender:'user',text:'fixture',createdAt:first+1}]);
+ await archive.archiveBatch();db.sql.prepare("UPDATE conversation_messages SET data=json_object('archiveCold',1) WHERE user_id='race'").run();
+ let reading;const readingStarted=new Promise(resolve=>started=resolve);reading=archive.page('race','chaewon');await readingStarted;
+ db.deleteRoom('race','chaewon');db.reopenRoom('race','chaewon');
+ assert(db.sql.prepare('SELECT deleted_at FROM room_deletions WHERE user_id=? AND character_id=?').get('race','chaewon').deleted_at>first,'same-millisecond deletion advances boundary');
+ release();await assert.rejects(reading,e=>e.status===409&&e.message==='CONVERSATION_CHANGED');
+ assert.equal((await archive.page('race','chaewon')).messages.length,0);
+ db.createUser({id:'export'});db.appendMessages('export','chaewon',[{id:'one',sender:'user',text:'fixture',createdAt:instant-2},{id:'two',sender:'ai',text:'fixture',createdAt:instant-1}]);
+ const stream=exporter.records(db.getUser('export'));assert.equal((await stream.next()).value.type,'manifest');assert.equal((await stream.next()).value.type,'room');assert.equal((await stream.next()).value.type,'message');
+ db.deleteRoom('export','chaewon');db.reopenRoom('export','chaewon');await assert.rejects(stream.next(),/EXPORT_ROOM_CHANGED/);
+ console.log('PASS concurrent deletion and reopening invalidate archive reads and in-progress exports');
+ }finally{Date.now=realNow;db.sql.close();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1});

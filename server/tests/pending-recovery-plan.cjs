@@ -1,0 +1,25 @@
+'use strict';
+const assert=require('node:assert/strict'),plan=require('../../pendingRecovery');
+const pending=(id,text)=>({id,text,sender:'user',awaitingReply:true});
+const one=pending('one','첫째'),two=pending('two','둘째'),ai={id:'reply_old',sender:'ai',text:'이전 답변'};
+const batch=plan.candidates([ai,one,two]);assert.equal(batch.state,'candidate');assert.deepEqual(batch.messages,[{id:'one',text:'첫째'},{id:'two',text:'둘째'}]);
+assert.equal(plan.classify(batch,[{state:'unknown'},{state:'unknown'}]),'unconfirmed');
+assert.equal(plan.classify(batch,[{state:'unknown'},{state:'pending'}]),'waiting');
+assert.equal(plan.classify(batch,[{state:'unknown'},{state:'completed'}]),'refresh');
+assert.equal(plan.classify(batch,[{state:'failed'},{state:'unknown'}]),'failed');
+assert.equal(plan.classify(batch,[{state:'unknown'}]),'unavailable');assert.equal(plan.classify(batch,[{state:'unknown'},null]),'unavailable');
+assert.equal(plan.candidates([one,two],{hasOlder:true}).state,'incomplete_history');
+assert.equal(plan.candidates([ai,one,{...two,id:'one'}]).state,'invalid');
+assert.equal(plan.candidates([ai,...Array.from({length:21},(_,i)=>pending('m'+i,'x'))]).state,'too_many');
+assert.equal(plan.candidates([ai,pending('one','x'.repeat(2001))]).state,'too_many');
+assert.equal(plan.candidates([ai,{...one,failed:true}]).state,'none');
+assert.equal(plan.candidates([ai,{...one,mediaType:'gift'}]).state,'none');
+(async()=>{
+ let current=true,reads=0,release;const held=new Promise(r=>release=r);
+ const checking=plan.inspect({messages:[ai,one,two],isCurrent:()=>current,readReceipt:async()=>{reads++;await held;return {state:'unknown'};}});
+ assert.equal(reads,2);current=false;release();assert.equal((await checking).state,'stale','late receipt results must not cross account or room boundaries');
+ current=true;const failed=await plan.inspect({messages:[ai,one,two],isCurrent:()=>current,readReceipt:async()=>{throw Error('offline');}});assert.equal(failed.state,'unavailable');
+ reads=0;const incomplete=await plan.inspect({messages:[one,two],hasOlder:true,isCurrent:()=>true,readReceipt:async()=>{reads++;return {state:'unknown'};}});assert.equal(incomplete.state,'incomplete_history');assert.equal(reads,0,'incomplete history must not trigger receipt checks');
+ const waiting=await plan.inspect({messages:[ai,one,two],isCurrent:()=>true,readReceipt:async id=>({state:id==='two'?'pending':'unknown'})});assert.equal(waiting.state,'waiting');
+ console.log('PASS pending recovery plan: bounded candidates, read-only status checks and stale-account rejection');
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -7,14 +7,24 @@ const FAILURE = '문제가 발생했습니다. 잠시 후에 다시 시도해주
 
 // A pending request records intent, never a charge. Reply + debit + replay result
 // commit together only after an actual provider response has been validated.
-module.exports = async function generatedTurn(req, res, {character, message, requestId, kind, cost, userMessage, followUp, gift, userMessages}) {
+module.exports = async function generatedTurn(req, res, {character, message, requestId, kind, cost, userMessage, followUp, gift, userMessages, waitedForActive = false}) {
   const id = req.user.id;
   db.grantDailyFreeHeartsIfNeeded(id);
   let previous = db.getChatRequest(id, requestId);
+  // A privacy tombstone retains the request ID solely to prevent replay and
+  // another charge after the associated response has been removed.
+  const redacted=receipt=>receipt?.status==='privacy_redacted';
+  const expired=()=>res.status(409).json({success:false,error:'REQUEST_EXPIRED',message:'이전 대화의 요청입니다. 새 메시지를 보내주세요.',costDeducted:0});
+  if(redacted(previous))return expired();
   // Restored system notices retry from the last visible user message. Recover
   // the original batch IDs without copying conversation bodies into receipts.
   if(kind==='chat'&&!userMessages&&previous?.batchMessageIds&&previous.characterId===character.id){
-    const sources=await db.getConversationSources(id,character.id,previous.batchMessageIds);
+    let sources;
+    try{sources=await db.getConversationSources(id,character.id,previous.batchMessageIds);}
+    catch(error){
+      const changed=error.message==='CONVERSATION_CHANGED';
+      return res.status(changed?409:503).json({success:false,error:changed?'CONVERSATION_CHANGED':'HISTORY_UNAVAILABLE',message:changed?'대화 상태가 변경되었습니다. 대화 목록을 다시 확인해주세요.':'이전 대화를 불러오지 못했습니다. 잠시 후 다시 시도해주세요.',costDeducted:0});
+    }
     const byId=new Map(sources.map(m=>[m.id,m]));
     const recovered=previous.batchMessageIds.map(key=>byId.get(key));
     if(recovered.every(m=>m?.sender==='user'&&typeof m.text==='string')&&recovered.at(-1).text===message){
@@ -25,6 +35,8 @@ module.exports = async function generatedTurn(req, res, {character, message, req
   const fingerprint = crypto.createHash('sha256').update(JSON.stringify({kind,characterId:character.id,message,...(userMessages?{userMessages}:{})})).digest('hex');
   if (previous?.fingerprint && previous.fingerprint !== fingerprint) return res.status(409).json({success:false,error:'REQUEST_CONFLICT',message:'다른 메시지에 사용한 요청입니다.'});
   if(previous?.batchRequestId)previous=db.getChatRequest(id,previous.batchRequestId);
+  if(redacted(previous))return expired();
+  if(previous&&!require('./roomReceipt').isCurrent(db,id,character.id,previous))return res.status(409).json({success:false,error:'REQUEST_EXPIRED',message:'이전 대화의 요청입니다. 새 메시지를 보내주세요.',costDeducted:0});
   if (previous?.success) {
     if(previous.contentPolicyVersion!==require('./contentAccess').version)return res.status(409).json({success:false,error:'REPLY_POLICY_CHANGED',message:'대화 제공 기준이 변경되었습니다. 새 메시지로 다시 시도해주세요. 하트는 차감되지 않았습니다.',costDeducted:0,heartsRemaining:db.getUser(id).hearts});
     if(previous.contentAudience!=='general'&&!require('./contentAccess').verifiedAdult(db.getUser(id)))return res.status(403).json({success:false,error:'ADULT_VERIFICATION_REQUIRED',message:'성인인증 상태를 확인해주세요. 인증 전에는 일반 대화만 가능합니다.',costDeducted:0,heartsRemaining:db.getUser(id).hearts});
@@ -35,26 +47,37 @@ module.exports = async function generatedTurn(req, res, {character, message, req
         const row=db.sql.prepare('SELECT * FROM conversation_messages WHERE user_id=? AND character_id=? AND message_id=?').get(db.resolveUserId(id),previous.archivedReply.characterId,previous.archivedReply.messageId);
         if(!row)throw Error('REPLAY_NOT_FOUND');
         const [reply]=await require('./conversationArchive').hydrateRows([row]);
+        // The room can be deleted or the account linked while remote storage
+        // is responding. Never return a pre-deletion reply after that change.
+        if(db.resolveUserId(id)!==id || !require('./roomReceipt').isCurrent(db,id,character.id,previous))return res.status(409).json({success:false,error:'REQUEST_EXPIRED',message:'이전 대화의 요청입니다. 새 메시지를 보내주세요.',costDeducted:0});
+        if(require('./aiReports').isHeld(character.id))return res.status(503).json({success:false,error:'CHARACTER_UNDER_REVIEW',costDeducted:0});
+        if(previous.contentPolicyVersion!==require('./contentAccess').version)return res.status(409).json({success:false,error:'REPLY_POLICY_CHANGED',costDeducted:0});
+        if(previous.contentAudience!=='general'&&!require('./contentAccess').verifiedAdult(db.getUser(id)))return res.status(403).json({success:false,error:'ADULT_VERIFICATION_REQUIRED',costDeducted:0});
         const {archivedReply,...receipt}=previous;
         return res.json({...receipt,partnerReply:reply.text,...(reply.bubbles?{replyBubbles:reply.bubbles}:{}),heartsRemaining:db.getUser(id).hearts});
       }catch{return res.status(503).json({success:false,error:'HISTORY_UNAVAILABLE',message:FAILURE,costDeducted:0,heartsRemaining:db.getUser(id).hearts});}
     }
     return res.json({...previous,heartsRemaining:db.getUser(id).hearts});
   }
+  // A legacy or concurrent row with the future reply ID must not be silently
+  // treated as the newly generated answer or charged as a successful turn.
+  const replyCollision=()=>db.sql.prepare('SELECT 1 FROM conversation_messages WHERE user_id=? AND character_id=? AND message_id=?').get(db.resolveUserId(id),character.id,'reply_'+requestId);
+  if(replyCollision())return res.status(409).json({success:false,error:'REQUEST_CONFLICT',message:'대화 저장 상태를 확인할 수 없습니다. 새 메시지로 다시 시도해주세요.',costDeducted:0});
   // A client cannot attach an already answered message to a new charged batch.
   if(userMessages?.some(m=>m.id!==requestId&&db.getChatRequest(id,m.id)?.success))return res.status(409).json({success:false,error:'REQUEST_CONFLICT',message:'이미 답변한 메시지가 포함되어 있습니다.',costDeducted:0});
   if (active.has(id)) {
-    // 합성 동시성 테스트(concurrent)가 아닌 실제 라이브 요청인 경우, 이전 턴(메모리 추출/응답 생성)의 마무리를 최대 2.5초간 대기
-    const isSyntheticConcurrentTest = requestId === 'concurrent' || (typeof message === 'string' && message.includes('slow-test'));
-    if (!isSyntheticConcurrentTest) {
+    if (!waitedForActive) {
       for (let i = 0; i < 10; i++) {
         await new Promise(r => setTimeout(r, 250));
         if (!active.has(id)) break;
       }
+      if (!active.has(id)) {
+        // The prior request may have committed while we waited. Re-enter all
+        // receipt, policy, collision and balance checks before starting work.
+        return module.exports(req,res,{character,message,requestId,kind,cost,userMessage,followUp,gift,userMessages,waitedForActive:true});
+      }
     }
-    if (active.has(id)) {
-      return res.status(409).json({success:false,error:'GENERATION_PENDING',message:'답변을 생성 중입니다. 잠시 기다려주세요.'});
-    }
+    return res.status(409).json({success:false,error:'GENERATION_PENDING',message:'답변을 생성 중입니다. 잠시 기다려주세요.'});
   }
   // Recover abandoned pending work after process restart; no charge was made.
   const user = db.getUser(id);
@@ -104,7 +127,7 @@ module.exports = async function generatedTurn(req, res, {character, message, req
     db.transaction(()=>{
       db.saveChatRequest(id,requestId,{status:'pending',fingerprint,...batchMetadata,createdAt:Date.now()});
     });
-    const result = await llm.generateReply(character,[...history,{role:'user',content:message}],{verifiedAdult:require('./contentAccess').verifiedAdult(user),relationship,conversation,gift,...(kind==='greeting'?{greeting:true}:{})});
+    const result = await llm.generateReply(character,[...history,{role:'user',content:message}],{verifiedAdult:require('./contentAccess').verifiedAdult(user),relationship,conversation,gift,...(kind==='chat'?{testModel:'deepseek-v4-1-flash-1017-uncensored'}:{}),...(kind==='greeting'?{greeting:true}:{})});
     if (!result.isAiGenerated || !result.text?.trim()) throw Error('Invalid generated reply');
 
     // [보안/안전 1]: 전화번호 사칭 마스킹 (010 등 번호 노출 차단)
@@ -128,21 +151,45 @@ module.exports = async function generatedTurn(req, res, {character, message, req
       }
     }
     const response = db.transaction(()=>{
+      if (db.resolveUserId(id) !== id) throw Error('ACCOUNT_CHANGED');
       require('./aiReports').assertAvailable(character.id);
       require('./wellbeingService').assertCurrent(id,character.id,conversation.wellbeing);
       if(require('./contentAccess').verifiedAdult(user)&&!require('./contentAccess').verifiedAdult(db.getUser(id)))throw Object.assign(Error('ADULT_VERIFICATION_REQUIRED'),{accessBlocked:true});
       if(!require('./legalService').accepted(db.getUser(id)))throw Object.assign(Error('LLM_CONSENT_CHANGED'),{accessBlocked:true});
       if(followUp)require('./idleFollowUp').assertCurrent(id,character.id,followUp);
       if(followUp&&result.roomLeft){const skipped={success:true,skipped:true,costDeducted:0,fingerprint,contentPolicyVersion:require('./contentAccess').version,contentAudience:'general'};db.saveChatRequest(id,requestId,skipped);return skipped;}
-      const charged = cost > 0 ? db.debit(id,cost,kind==='gift'?'gift:'+userMessage.giftKey:'chat') : db.getUser(id);
+      if(replyCollision())throw Error('MESSAGE_ID_CONFLICT');
+      const isCrisis = Boolean(
+        result.isCrisis ||
+        (message && typeof require('./contentAccess').isCrisisMessage === 'function' && require('./contentAccess').isCrisisMessage(message))
+      );
+      const effectiveCost = isCrisis ? 0 : cost;
+      const charged = effectiveCost > 0 ? db.debit(id,effectiveCost,kind==='gift'?'gift:'+userMessage.giftKey:'chat') : db.getUser(id);
       if (!charged) { const error=Error('Insufficient balance after generation');error.code='INSUFFICIENT_HEARTS';throw error; }
-      const replyId='reply_'+requestId,replyCreatedAt=Date.now();
+      const replyId='reply_'+requestId;
+      const deletion=db.sql.prepare('SELECT deleted_at FROM room_deletions WHERE user_id=? AND character_id=?').get(id,character.id);
+      const userMessageCount=userMessage?(userMessages?.length||1):0;
+      // All messages in a newly reopened room must sort strictly after the
+      // deletion boundary, even when operations occur in the same millisecond.
+      const replyCreatedAt=Math.max(Date.now(),deletion?deletion.deleted_at+userMessageCount+1:0);
       const userMsgToAppend = userMessage ? (userMessages||[{id:requestId,text:message}]).map((m,index,list)=>({...userMessage,...m,sender:'user',createdAt:replyCreatedAt-list.length+index,awaitingReply:false})) : [];
       if(kind==='chat')require('./advertisingService').firstChat(id);
       const current=db.appendMessages(id,character.id,[...userMsgToAppend,{id:replyId,sender:'ai',text:result.text,createdAt:replyCreatedAt,...(result.replyBubbles?{bubbles:result.replyBubbles,giftReaction:true}:{}),...(followUp?{followUpType:'idle',proactive:true}:{}),time:new Date().toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'numeric',minute:'2-digit'})}]);
       db.saveConversationState(id,character.id,result.memory,replyId,storedState.revision);
-      const value={success:true,...batchMetadata,partnerReply:result.text,replyId,replyCreatedAt,...(result.replyBubbles?{replyBubbles:result.replyBubbles}:{}),roomLeft:result.roomLeft,heartsRemaining:current.hearts,costDeducted:charged.isVipUnlimited?0:cost,isAiGenerated:true,contentAudience:require('./contentAccess').verifiedAdult(user)?'adult':'general',fingerprint,...(kind==='gift'?{giftMessageId:requestId}:{})};
+      const value={success:true,...batchMetadata,partnerReply:result.text,replyId,replyCreatedAt,...(result.replyBubbles?{replyBubbles:result.replyBubbles}:{}),roomLeft:result.roomLeft,heartsRemaining:current.hearts,costDeducted:charged.isVipUnlimited?0:effectiveCost,isAiGenerated:true,contentAudience:require('./contentAccess').verifiedAdult(user)?'adult':'general',fingerprint,...(kind==='gift'?{giftMessageId:requestId}:{})};
       if(result.roomLeft)value.systemMessages=[require('./roomLifecycle').close(id,character,replyId,replyCreatedAt)];
+      if(isCrisis) {
+        const crisisNotice = {
+          id: 'system_crisis_' + replyId,
+          sender: 'system',
+          systemKind: 'crisis_notice',
+          text: '힘든 시간을 보내고 계신가요? 소중한 생명을 위해 전문가의 도움을 받으실 수 있습니다. 24시간 자살예방 상담전화 ☎ 109 (무료, 비밀보장)',
+          createdAt: replyCreatedAt + 1
+        };
+        db.appendMessages(id, character.id, [crisisNotice]);
+        value.systemMessages = [...(value.systemMessages || []), crisisNotice];
+        value.isCrisis = true;
+      }
       value.contentPolicyVersion=require('./contentAccess').version;
       db.saveChatRequest(id,requestId,value);
       for(const m of userMessages||[])if(m.id!==requestId)db.saveChatRequest(id,m.id,{success:true,status:'batched',batchRequestId:requestId,fingerprint:crypto.createHash('sha256').update(JSON.stringify({kind,characterId:character.id,message:m.text})).digest('hex')});
@@ -151,17 +198,22 @@ module.exports = async function generatedTurn(req, res, {character, message, req
     });
     return res.json(response);
   } catch (error) {
-    require('./safetyMonitoring').record(id,character.id,requestId,kind,error);
+    // Failure to record a monitoring event must not bypass the existing block
+    // or prevent the customer from receiving the no-charge failure result.
+    try { require('./safetyMonitoring').record(id,character.id,requestId,kind,error); }
+    catch { require('./safetyMonitoring').markRecordFailure();console.error('[safety-monitoring] event recording failed'); }
+    const accountChanged=db.resolveUserId(id)!==id;
+    const roomDeleted=!accountChanged&&db.isRoomDeleted(id,character.id);
     const accessBlocked=error.accessBlocked===true;
-    const status=accessBlocked?403:error.code==='INSUFFICIENT_HEARTS'?402:503;
+    const status=accountChanged?400:roomDeleted?409:accessBlocked?403:error.code==='INSUFFICIENT_HEARTS'?402:503;
     const errorCode=/^(LLM_[A-Z_]+|CONVERSATION_CHANGED|Gemini API Error \(\d{3}\)|OpenAI API Error \(\d{3}\))$/.test(error.message)?error.message:undefined;
     console.warn('[LLM] generated turn failed:', JSON.stringify({kind,status,errorType:error.name || 'Error',errorCode}));
     const failure={
       success:false,
       ...batchMetadata,
-      error:accessBlocked?error.message:status===402?'INSUFFICIENT_HEARTS':'AI_GENERATION_FAILED',
+      error:accountChanged?'ACCOUNT_CHANGED':roomDeleted?'ROOM_DELETED':accessBlocked?error.message:status===402?'INSUFFICIENT_HEARTS':'AI_GENERATION_FAILED',
       safetyCategory:error.safetyCategory||null,
-      message:error.characterHeld?'이 캐릭터는 답변 점검 중입니다. 하트는 차감되지 않았습니다.':accessBlocked
+      message:accountChanged?'계정 연결로 답변이 중단됐습니다. 연결된 계정에서 다시 시도해주세요. 하트는 차감되지 않았습니다.':roomDeleted?'삭제된 대화방입니다. 하트는 차감되지 않았습니다.':error.characterHeld?'이 캐릭터는 답변 점검 중입니다. 하트는 차감되지 않았습니다.':accessBlocked
         ?(error.message==='ADULT_VERIFICATION_REQUIRED'
           ?'이 내용은 성인인증 후 이용할 수 있습니다. 인증 전에는 일반 대화만 가능하며 하트는 차감되지 않았습니다.'
           :error.safetyCategory==='seriousHarm'
@@ -183,7 +235,7 @@ module.exports = async function generatedTurn(req, res, {character, message, req
       fingerprint
     };
     // Keep failures retryable with the same ID; never cache a fabricated reply.
-    db.transaction(()=>{if(kind!=='proactive'&&error.message!=='CONVERSATION_CHANGED')failure.systemMessage=require('./roomLifecycle').failure(id,character.id,requestId,kind,failure);db.saveChatRequest(id,requestId,failure);});
-    return res.status(status).json({...failure,heartsRemaining:db.getUser(id)?.hearts});
+    db.transaction(()=>{if(db.getChatRequest(id,requestId)?.success)return;if(!accountChanged&&kind!=='proactive'&&error.message!=='CONVERSATION_CHANGED')failure.systemMessage=require('./roomLifecycle').failure(id,character.id,requestId,kind,failure);db.saveChatRequest(id,requestId,failure);});
+    return res.status(status).json({...failure,...(!accountChanged?{heartsRemaining:db.getUser(id)?.hearts}:{})});
   } finally { active.delete(id); }
 };

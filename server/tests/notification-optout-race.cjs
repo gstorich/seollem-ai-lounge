@@ -1,0 +1,17 @@
+'use strict';
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+const source=fs.readFileSync(path.join(__dirname,'../../notifications.js'),'utf8');
+(async()=>{let release,shown=0;const values=new Map([['azit_push_enabled','1']]),ready=new Promise(r=>release=r);
+ const serviceWorker={ready,addEventListener(){}},window={ApiClient:{},isSecureContext:true,Notification:{},PushManager:{},addEventListener(){}};
+ const ctx={window,navigator:{serviceWorker},document:{getElementById:()=>null,addEventListener(){},visibilityState:'hidden'},Notification:{permission:'granted'},localStorage:{getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)},setInterval(){},CustomEvent:class{}};
+ vm.runInNewContext(source,ctx);const pending=window.AzitNotifications.notifyAiMessage({id:'synthetic'},'synthetic');values.set('azit_push_enabled','0');release({showNotification:async()=>{shown++;}});await pending;
+ assert.equal(shown,0,'notification must not display after opt-out while waiting for service worker');
+ let release2,shown2=0;const handlers={},ready2=new Promise(r=>release2=r),values2=new Map([['azit_push_enabled','1']]);
+ const button={addEventListener(){}},status={textContent:''},toggle={addEventListener(){}};
+ const win2={ApiClient:{},isSecureContext:true,Notification:{},PushManager:{},addEventListener:(name,fn)=>handlers[name]=fn};
+ const ctx2={window:win2,navigator:{serviceWorker:{ready:ready2,addEventListener(){}}},document:{getElementById:id=>id==='btnBrowserNotifications'?button:id==='notificationStatus'?status:toggle,addEventListener(){},visibilityState:'hidden'},Notification:{permission:'granted'},localStorage:{getItem:k=>values2.get(k),setItem:(k,v)=>values2.set(k,v)},setInterval(){},CustomEvent:class{}};
+ vm.runInNewContext(source,ctx2);const pending2=win2.AzitNotifications.notifyAiMessage({id:'synthetic'},'synthetic');
+ values2.set('azit_push_enabled','0');handlers.storage({key:'azit_push_enabled',newValue:'0'});values2.set('azit_push_enabled','1');handlers.storage({key:'azit_push_enabled',newValue:'1'});release2({showNotification:async()=>{shown2++;}});await pending2;
+ assert.equal(shown2,0,'opt-out and re-enable in another tab must not revive an older pending notification');
+ console.log('PASS pending notification respects browser opt-out');
+})().catch(e=>{console.error(e);process.exitCode=1});

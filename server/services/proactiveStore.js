@@ -18,7 +18,7 @@ module.exports={
  });},
  seen(id,now){sql.prepare('INSERT INTO contact_preferences(user_id,last_seen) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET last_seen=excluded.last_seen').run(id,now);},
  cancelRoom(id,charId){sql.prepare('DELETE FROM proactive_jobs WHERE user_id=? AND character_id=?').run(id,charId);sql.prepare("UPDATE proactive_deliveries SET push_status='cancelled' WHERE user_id=? AND character_id=? AND push_status='pending'").run(id,charId);},
- transfer(from,to){
+ transfer(from,to){if(from===to)return;return db.transaction(()=>{
    // A verified account owns its old subscriptions too; endpoint registration
    // on this browser then binds to the currently signed-in account.
    sql.prepare('UPDATE push_subscriptions SET user_id=? WHERE user_id=?').run(to,from);
@@ -26,11 +26,36 @@ module.exports={
    sql.prepare('DELETE FROM contact_preferences WHERE user_id=?').run(from);
    // Pending work must be re-evaluated against the merged conversation.
    sql.prepare('DELETE FROM proactive_jobs WHERE user_id IN (?,?)').run(from,to);
+   // Both accounts may already contain the same delivery. Merge its per-device
+   // receipts first so the unique constraint cannot abort phone linking or
+   // cause an already notified device to receive the same delivery again.
+   const overlaps=sql.prepare(`SELECT s.id source_id,s.push_status source_status,s.attempts source_attempts,s.next_attempt source_next,s.created_at source_created,
+     d.id destination_id,d.push_status destination_status,d.attempts destination_attempts,d.next_attempt destination_next,d.created_at destination_created
+     FROM proactive_deliveries s JOIN proactive_deliveries d ON d.user_id=? AND d.character_id=s.character_id AND d.message_id=s.message_id
+     WHERE s.user_id=?`).all(to,from);
+   for(const row of overlaps){
+     if(!['pending','done','cancelled'].includes(row.source_status)||!['pending','done','cancelled'].includes(row.destination_status))throw Error('INVALID_DELIVERY_STATUS');
+     const status=row.source_status==='cancelled'||row.destination_status==='cancelled'?'cancelled':row.source_status==='pending'||row.destination_status==='pending'?'pending':'done';
+     sql.prepare('INSERT OR IGNORE INTO push_delivery_receipts(delivery_id,endpoint) SELECT ?,endpoint FROM push_delivery_receipts WHERE delivery_id=?').run(row.destination_id,row.source_id);
+     sql.prepare('DELETE FROM push_delivery_receipts WHERE delivery_id=?').run(row.source_id);
+     sql.prepare('UPDATE proactive_deliveries SET push_status=?,attempts=?,next_attempt=?,created_at=? WHERE id=?').run(status,Math.max(row.source_attempts,row.destination_attempts),Math.max(row.source_next,row.destination_next),Math.min(row.source_created,row.destination_created),row.destination_id);
+     sql.prepare('DELETE FROM proactive_deliveries WHERE id=?').run(row.source_id);
+   }
    sql.prepare('UPDATE proactive_deliveries SET user_id=? WHERE user_id=?').run(to,from);
- },
+ });},
  async inbox(id){
-   const rows=sql.prepare(`SELECT m.*,d.id delivery_id FROM proactive_deliveries d JOIN conversation_messages m ON m.user_id=d.user_id AND m.character_id=d.character_id AND m.message_id=d.message_id WHERE d.user_id=? AND d.push_status!='cancelled' ORDER BY d.id DESC LIMIT 50`).all(id).reverse();
+   const owner=db.resolveUserId(id);
+   const rows=sql.prepare(`SELECT m.*,d.id delivery_id FROM proactive_deliveries d JOIN conversation_messages m ON m.user_id=d.user_id AND m.character_id=d.character_id AND m.message_id=d.message_id
+     WHERE d.user_id=? AND d.push_status!='cancelled'
+     AND m.created_at>COALESCE((SELECT deleted_at FROM room_deletions WHERE user_id=m.user_id AND character_id=m.character_id),-1)
+     AND NOT EXISTS(SELECT 1 FROM room_deletions WHERE user_id=m.user_id AND character_id=m.character_id AND reopened_at<=deleted_at)
+     ORDER BY d.id DESC LIMIT 50`).all(owner).reverse();
    const messages=await require('./conversationArchive').hydrateRows(rows);
-   return rows.map((r,i)=>({id:r.delivery_id,characterId:r.character_id,message:messages[i]}));
+   if(db.resolveUserId(id)!==owner)return [];
+   const visible=sql.prepare(`SELECT 1 FROM proactive_deliveries d JOIN conversation_messages m ON m.user_id=d.user_id AND m.character_id=d.character_id AND m.message_id=d.message_id
+     WHERE d.id=? AND d.user_id=? AND d.push_status!='cancelled' AND m.created_at=? AND m.data=?
+     AND m.created_at>COALESCE((SELECT deleted_at FROM room_deletions WHERE user_id=m.user_id AND character_id=m.character_id),-1)
+     AND NOT EXISTS(SELECT 1 FROM room_deletions WHERE user_id=m.user_id AND character_id=m.character_id AND reopened_at<=deleted_at)`);
+   return rows.flatMap((r,i)=>visible.get(r.delivery_id,owner,r.created_at,r.data)?[{id:r.delivery_id,characterId:r.character_id,message:messages[i]}]:[]);
  }
 };

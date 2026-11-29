@@ -1,0 +1,21 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),express=require('express');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'azit-otp-error-'));
+Object.assign(process.env,{NODE_ENV:'test',DATABASE_FILE:path.join(dir,'legacy.json'),SQLITE_FILE:path.join(dir,'db.sqlite')});
+const db=require('../services/dbService'),auth=require('../middleware/auth'),sms=require('../services/smsService');
+(async()=>{let server;const originalReserve=db.reserveOtp,originalConfigured=sms.configured,originalSend=sms.sendOtp;try{
+ db.createUser({id:'synthetic'});let sends=0;sms.configured=()=>true;sms.sendOtp=async()=>{sends++;};db.reserveOtp=()=>{throw Error('synthetic database fault')};
+ const app=express();app.use(express.json());app.use('/api/auth',require('../routes/auth'));app.use((err,req,res,next)=>res.status(500).json({success:false,error:'서버 오류'}));server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
+ const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/auth/send-otp',{method:'POST',headers:{Authorization:'Bearer '+auth.generateToken({userId:'synthetic'}),'Content-Type':'application/json'},body:JSON.stringify({phone:'01000000000'})});
+ assert.equal(response.status,500);assert.equal((await response.json()).success,false);assert.equal(sends,0);
+ db.reserveOtp=originalReserve;sms.sendOtp=async()=>{sends++;throw Object.assign(Error('synthetic timeout'),{name:'TimeoutError'})};
+ const uncertain=await fetch('http://127.0.0.1:'+server.address().port+'/api/auth/send-otp',{method:'POST',headers:{Authorization:'Bearer '+auth.generateToken({userId:'synthetic'}),'Content-Type':'application/json'},body:JSON.stringify({phone:'01000000001'})});
+ assert.equal(uncertain.status,502);const uncertainBody=await uncertain.json();assert.match(uncertainBody.error,/발송 여부를 확인하지 못했습니다/);assert.equal(sends,1);
+ sms.sendOtp=async()=>{throw Error('SMS_PROVIDER_ERROR_-101')};
+ const rejected=await fetch('http://127.0.0.1:'+server.address().port+'/api/auth/send-otp',{method:'POST',headers:{Authorization:'Bearer '+auth.generateToken({userId:'synthetic'}),'Content-Type':'application/json'},body:JSON.stringify({phone:'01000000002'})});
+ assert.equal(rejected.status,502);assert.match((await rejected.json()).error,/발송이 거절/);
+ sms.sendOtp=async()=>{db.sql.prepare("UPDATE otp_challenges SET status='superseded' WHERE phone=?").run('01000000003');return 'synthetic-provider-id';};
+ const late=await fetch('http://127.0.0.1:'+server.address().port+'/api/auth/send-otp',{method:'POST',headers:{Authorization:'Bearer '+auth.generateToken({userId:'synthetic'}),'Content-Type':'application/json'},body:JSON.stringify({phone:'01000000003'})});
+ assert.equal(late.status,409);assert.equal((await late.json()).code,'OTP_SUPERSEDED');assert.equal(db.sql.prepare('SELECT status FROM otp_challenges WHERE phone=?').get('01000000003').status,'superseded');
+ console.log('PASS unexpected OTP setup failure reaches error handler without sending SMS');
+ }finally{db.reserveOtp=originalReserve;sms.configured=originalConfigured;sms.sendOtp=originalSend;if(server)await new Promise(r=>server.close(r));db.sql.close();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1});

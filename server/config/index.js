@@ -24,6 +24,8 @@ module.exports = {
   defaultLlmProvider: process.env.DEFAULT_LLM_PROVIDER || 'gemini',
   safetyClassifier: process.env.SAFETY_CLASSIFIER === 'jev_hybrid' ? 'jev_hybrid' : 'gemini',
   typesafeApiKey: process.env.TYPESAFE_API_KEY || '',
+  veniceApiKey: process.env.VENICE_API_KEY || '',
+  chatWriter: process.env.CHAT_WRITER === 'venice' ? 'venice' : 'gemini',
 
   gaPropertyId: /^\d{5,20}$/.test(process.env.GA_PROPERTY_ID || '') ? process.env.GA_PROPERTY_ID : '',
   adminPasswordHash: process.env.ADMIN_PASSWORD_HASH || '',

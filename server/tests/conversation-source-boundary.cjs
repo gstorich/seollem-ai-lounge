@@ -1,0 +1,41 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'azit-source-boundary-'));
+Object.assign(process.env,{NODE_ENV:'test',SQLITE_FILE:path.join(dir,'db.sqlite'),DATABASE_FILE:path.join(dir,'legacy.json')});
+const db=require('../services/dbService'),archive=require('../services/conversationArchive');
+(async()=>{try{
+ const user='fixture',room='chaewon';db.createUser({id:user});
+ db.appendMessages(user,room,[{id:'old',sender:'user',text:'old source',createdAt:1}]);
+ db.deleteRoom(user,room);const deletedAt=db.sql.prepare('SELECT deleted_at FROM room_deletions WHERE user_id=? AND character_id=?').get(user,room).deleted_at;db.reopenRoom(user,room);
+ db.appendMessages(user,room,[{id:'new',sender:'user',text:'new source',createdAt:deletedAt+1}]);
+ assert.deepEqual((await db.getConversationSources(user,room,['old','new'])).map(m=>m.id),['new']);
+ const insertNote=db.sql.prepare('INSERT INTO conversation_memory_items VALUES(?,?,?,?,?,1,NULL,?)');
+ insertNote.run(user,room,'stale','userFacts',JSON.stringify({id:'stale',sourceId:'old',text:'old memory'}),deletedAt+1);
+ insertNote.run(user,room,'fresh','userFacts',JSON.stringify({id:'fresh',sourceId:'new',text:'new memory'}),deletedAt+1);
+ assert.deepEqual(db.getConversationNotes(user,room).map(n=>n.id),['fresh'],'only notes grounded after deletion are returned');
+ const insertEvent=db.sql.prepare('INSERT INTO conversation_state_events VALUES(?,?,?,?,?)');
+ insertEvent.run(user,room,'old',JSON.stringify({summary:'old',state:{}}),deletedAt+1);
+ insertEvent.run(user,room,'new',JSON.stringify({summary:'new',state:{}}),deletedAt+1);
+ assert.deepEqual(db.getConversationStateHistory(user,room).map(e=>e.summary),['new']);
+ db.appendMessages(user,room,[{id:'new_reply',sender:'ai',text:'new reply',createdAt:deletedAt+2}]);
+ const realNow=Date.now;try{
+  Date.now=()=>deletedAt;
+  const revision=db.getConversationState(user,room).revision;
+  db.saveConversationState(user,room,{summary:'same-clock memory',state:{},addedNotes:{userFacts:[{id:'same-clock',sourceId:'new',text:'valid new memory'}]},retirements:[]},'new_reply',revision);
+ }finally{Date.now=realNow;}
+ assert(db.getConversationNotes(user,room).some(n=>n.id==='same-clock'),'new memory saved in the deletion millisecond remains visible');
+ assert(db.getConversationStateHistory(user,room).some(e=>e.replyId==='new_reply'));
+ const other='race_room';db.appendMessages(user,other,[{id:'race',sender:'user',text:'race source',createdAt:1}]);
+ const original=archive.hydrateRows;let release,started;const begun=new Promise(r=>started=r);archive.hydrateRows=async rows=>{const hydrated=await original(rows);started();await new Promise(r=>release=r);return hydrated;};
+ const pending=db.getConversationSources(user,other,['race']);await begun;db.deleteRoom(user,other);release();await assert.rejects(pending,/CONVERSATION_CHANGED/);archive.hydrateRows=original;
+ const phone='01000000001',guest='other-device';db.createUser({id:phone,phone});db.createUser({id:guest});
+ db.appendMessages(guest,room,[{id:'guest_old',sender:'user',text:'old guest text',createdAt:1}]);
+ db.appendMessages(phone,room,[{id:'member_old',sender:'user',text:'old member text',createdAt:2}]);
+ db.deleteRoom(phone,room);const cutoff=db.sql.prepare('SELECT deleted_at FROM room_deletions WHERE user_id=? AND character_id=?').get(phone,room).deleted_at;db.reopenRoom(phone,room);
+ db.appendMessages(phone,room,[{id:'member_new',sender:'user',text:'new member text',createdAt:cutoff+1}]);
+ const linked=db.linkPhone(guest,phone).user;
+ const retained=linked.savedRooms[room].messages.map(m=>m.id);
+ assert(retained.includes('member_new'));assert(!retained.includes('guest_old'));assert(!retained.includes('member_old'));
+ assert.deepEqual((await db.getConversationSources(phone,room,['guest_old','member_old','member_new'])).map(m=>m.id),['member_new']);
+ console.log('PASS conversation source boundary: old sources excluded and deletion during retrieval aborts');
+}finally{db.sql.close();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1});

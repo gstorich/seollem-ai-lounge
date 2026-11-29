@@ -1,0 +1,24 @@
+'use strict';
+const assert=require('node:assert/strict'),crypto=require('node:crypto'),{scanArchives}=require('../services/archivePrivacyScan');
+const hash=b=>crypto.createHash('sha256').update(b).digest('hex'),prefix='synthetic/conversations/';
+const row=(user,id)=>({user_id:user,character_id:'room',message_id:id,created_at:1,data:JSON.stringify({text:id})});
+const pack=messages=>Buffer.from(JSON.stringify({version:2,messages}));
+(async()=>{
+ const objects=new Map([[prefix+'a.azr',pack([row('subject','s'),row('other','o'),row('subject','unreferenced')])],[prefix+'orphan.azr',pack([row('old-alias','lost')])],[prefix+'unrelated.azr',pack([row('other','x')])]]);
+ const storage={hash,list:async()=>[...objects.keys()],get:async key=>objects.get(key)};
+ const records=[{key:prefix+'a.azr',sha256:hash(objects.get(prefix+'a.azr')),refs:[{user_id:'subject',character_id:'room',message_id:'s',created_at:1,entry_index:0},{user_id:'other',character_id:'room',message_id:'o',created_at:1,entry_index:1}]}];
+ const args={storage,prefix,subjectIds:new Set(['subject','old-alias']),resolveOwner:x=>x==='old-alias'?'subject':x,records};
+ const before=[...objects].map(([k,v])=>[k,v.toString()]),r=await scanArchives(args);
+ assert.deepEqual([r.objectsScanned,r.objectsWithSubject,r.subjectEntries,r.subjectReferences,r.sharedObjects,r.unreferencedObjects,r.objectsWithoutCatalog,r.unreferencedEntries,r.unreferencedSubjectEntries],[3,2,3,1,1,2,2,3,2]);
+ assert(!JSON.stringify(r).includes('subject/'));assert.deepEqual([...objects].map(([k,v])=>[k,v.toString()]),before);
+ await assert.rejects(scanArchives({...args,storage:{...storage,list:async()=>[prefix+'orphan.azr']}}),/REFERENCED_OBJECT_MISSING/);
+ await assert.rejects(scanArchives({...args,records:[{...records[0],sha256:'wrong'}]}),/OBJECT_HASH_MISMATCH/);
+ await assert.rejects(scanArchives({...args,subjectIds:new Set(['subject'])}),/INCOMPLETE_SUBJECT_ALIASES/);
+ await assert.rejects(scanArchives({...args,storage:{...storage,list:async()=>[prefix+'a.azr',prefix+'a.azr']}}),/INVALID_STORAGE_LIST/);
+ const empty={...args,records:[],storage:{...storage,list:async()=>[]}};
+ await assert.rejects(scanArchives({...empty,subjectIds:new Set()}),/INVALID_REWRITE_INPUT/);
+ await assert.rejects(scanArchives({...empty,resolveOwner:null}),/INVALID_REWRITE_INPUT/);
+ await assert.rejects(scanArchives({...empty,subjectIds:new Set(['old-alias'])}),/INCOMPLETE_SUBJECT_ALIASES/);
+ assert.equal((await scanArchives(empty)).objectsScanned,0);
+ console.log('PASS read-only archive scan: shared and orphan objects, missing and corrupt objects, alias ambiguity, no mutations');
+})().catch(e=>{console.error(e);process.exitCode=1});

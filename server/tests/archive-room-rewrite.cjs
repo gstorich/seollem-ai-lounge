@@ -1,0 +1,14 @@
+'use strict';
+const assert=require('node:assert/strict'),{planRoomRewrite}=require('../services/archiveRewritePlan');
+const row=(user_id,character_id,message_id,created_at)=>({user_id,character_id,message_id,created_at,data:JSON.stringify({text:message_id})});
+const content={version:2,messages:[row('guest','room','old',99),row('other','room','other',90),row('member','room','edge',100),row('member','room','new',101),row('member','elsewhere','otherroom',80),row('guest','room','orphan',98)]};
+const refs=content.messages.slice(0,5).map((x,i)=>({...x,user_id:x.user_id==='guest'?'member':x.user_id,entry_index:i}));
+const before=JSON.stringify({content,refs});
+const plan=planRoomRewrite(content,refs,new Set(['guest','member']),x=>x==='guest'?'member':x,{characterId:'room',deletedAt:100});
+assert.equal(plan.removedEntries,3);assert.equal(plan.removedReferences.length,2);
+assert.deepEqual(plan.rewritten.messages.map(x=>x.message_id),['other','new','otherroom']);
+assert.deepEqual(plan.remapped.map(x=>x.entry_index),[0,1,2]);
+assert.equal(JSON.stringify({content,refs}),before);
+for(const room of [null,{}, {characterId:'room',deletedAt:NaN},{characterId:'room',deletedAt:-1},{characterId:'room',deletedAt:100,extra:true}])assert.throws(()=>planRoomRewrite(content,refs,new Set(['guest','member']),x=>x==='guest'?'member':x,room),/INVALID_ROOM_SCOPE/);
+assert.throws(()=>planRoomRewrite(content,refs,new Set(['member']),x=>x==='guest'?'member':x,{characterId:'room',deletedAt:100}),/INCOMPLETE_SUBJECT_ALIASES/);
+console.log('PASS room archive rewrite plan: deleted boundary and orphan removed; new messages, other rooms and other accounts preserved');

@@ -1,0 +1,16 @@
+'use strict';
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+const source=fs.readFileSync(path.join(__dirname,'../../notifications.js'),'utf8'),tick=()=>new Promise(r=>setImmediate(r));
+(async()=>{let finish;const handlers={},wait=new Promise(r=>finish=r),toggle={checked:true,disabled:true,addEventListener(){}},button={disabled:false,addEventListener(){}},status={};
+ const api={isConnected:()=>false,request:async route=>{if(route==='/notifications')return wait;throw Error('unexpected')}};
+ const window={ApiClient:api,isSecureContext:false,addEventListener:(name,fn)=>handlers[name]=fn};
+ vm.runInNewContext(source,{window,navigator:{},document:{getElementById:id=>id==='allowFirstContact'?toggle:id==='btnBrowserNotifications'?button:status,addEventListener(){}},localStorage:{getItem:()=>null},setInterval(){}});
+ handlers['azit-account-ready']();await tick();assert.equal(toggle.disabled,true,'toggle cannot save before settings load');
+ finish({enabled:false,pushAvailable:false});await tick();assert.equal(toggle.checked,false);assert.equal(toggle.disabled,false,'toggle unlocks after authoritative state loads');
+ let change,reads=0;const setting={checked:false,disabled:true,addEventListener:(name,fn)=>{if(name==='change')change=fn}},events={};
+ const api2={isConnected:()=>false,request:async(route,method)=>{if(method==='PUT')throw Error('synthetic lost response');if(route==='/notifications')return {enabled:++reads>1,pushAvailable:false};throw Error('unexpected')}};
+ const win2={ApiClient:api2,isSecureContext:false,addEventListener:(name,fn)=>events[name]=fn};
+ vm.runInNewContext(source,{window:win2,navigator:{},document:{getElementById:id=>id==='allowFirstContact'?setting:id==='btnBrowserNotifications'?button:status,addEventListener(){}},localStorage:{getItem:()=>null},setInterval(){}});
+ events['azit-account-ready']();await tick();setting.checked=true;await change();assert.equal(reads,2,'uncertain save must re-read the server');assert.equal(setting.checked,true);assert.equal(setting.disabled,false);
+ console.log('PASS notification preference stays disabled until account settings load');
+})().catch(e=>{console.error(e);process.exitCode=1});

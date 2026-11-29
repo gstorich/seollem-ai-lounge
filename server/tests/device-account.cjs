@@ -72,7 +72,7 @@ async function request(route, token, body, headers = {}, method = body === undef
       body: JSON.stringify({ version: '2026-10-20.1', atLeast18: true, termsAccepted: true, privacyAcknowledged: true, aiNoticeAcknowledged: true })
     });
   }
-  return { status: res.status, ...data };
+  return { status: res.status, cookie: res.headers.get('set-cookie')?.split(';')[0], setCookie: res.headers.get('set-cookie'), ...data };
 }
 
 (async () => {
@@ -86,7 +86,16 @@ async function request(route, token, body, headers = {}, method = body === undef
     assert.equal(firstA.status, 200);
     assert.equal(firstA.user.hearts, 50, '최초 접속 시 50하트 지급');
     assert.equal(firstA.restoredByDevice, false);
+    assert.equal(firstA.restored, false, 'first session must be identified as newly created');
     const guestIdA = firstA.user.id;
+    const defaultState=await request('/account/state',firstA.token);assert.equal(defaultState.matchFilter.gender,'female');assert.deepEqual(defaultState.matchFilter.ages,['20']);
+    const womenLanding=await request('/auth/guest',null,{matchAudience:'women'},{'X-Device-Id':'dev_women_landing_1234','X-Forwarded-For':'203.0.113.81'});
+    const womenState=await request('/account/state',womenLanding.token);assert.equal(womenState.matchFilter.gender,'male');assert.deepEqual(womenState.matchFilter.ages,['20']);
+    await request('/account/state',womenLanding.token,{matchFilter:{gender:'female',ages:['40'],traits:[],regions:[]}}, {},'PUT');
+    const sameAccount=await request('/auth/guest',womenLanding.token,{matchAudience:'men'},{'X-Forwarded-For':'203.0.113.81'});
+    const preserved=await request('/account/state',sameAccount.token);assert.equal(preserved.matchFilter.gender,'female');assert.deepEqual(preserved.matchFilter.ages,['40'],'landing defaults must not override existing choices');
+    const invalidLanding=await request('/auth/guest',null,{matchAudience:'unknown'},{'X-Device-Id':'dev_invalid_landing_123','X-Forwarded-For':'203.0.113.82'});
+    const invalidState=await request('/account/state',invalidLanding.token);assert.equal(invalidState.matchFilter.gender,'female');assert.deepEqual(invalidState.matchFilter.ages,['20']);
 
     // 대화 전송하여 하트 3.7 소진 (46.3 남음)
     const chatMsg = { characterId: 'chaewon', message: '안녕하세요 처음 뵙겠습니다.', messageId: 'm_test_dev_1' };
@@ -94,11 +103,26 @@ async function request(route, token, body, headers = {}, method = body === undef
     assert.equal(sentA.heartsRemaining, 46.3, '대화 후 46.3 남음');
 
     // 2. 기기 A에서 시크릿 탭 열기 시뮬레이션 (토큰/쿠키 없이 동일한 deviceId로만 요청)
-    const incognitoA = await request('/auth/guest', null, { deviceId: devA }, { 'X-Device-Id': devA });
+    const incognitoA = await request('/auth/guest', 'invalid-synthetic-token', { deviceId: devA }, { 'X-Device-Id': devA });
     assert.equal(incognitoA.status, 200);
-    assert.equal(incognitoA.restoredByDevice, true, '시크릿 탭에서도 기기 단위로 복원');
-    assert.equal(incognitoA.user.id, guestIdA, '새 계정이 아닌 기존 계정으로 연결');
-    assert.equal(incognitoA.user.hearts, 46.3, '하트 50개가 새로 생기지 않고 46.3 유지');
+    assert.equal(incognitoA.restored, false, 'invalid bearer without a recovery cookie creates a distinct session');
+    assert.equal(incognitoA.restoredByDevice, false, 'Device ID alone cannot restore a private account');
+    assert.notEqual(incognitoA.user.id, guestIdA, 'Uncredentialed browser must be isolated');
+    assert.equal(incognitoA.user.hearts, 0, 'Existing device does not receive a duplicate welcome grant');
+    const cookieRestore = await request('/auth/guest', null, {}, {Cookie:firstA.cookie});
+    assert.equal(cookieRestore.restored, true, 'signed-cookie recovery is restored');
+    assert.equal(cookieRestore.restoredByDevice, true);
+    assert.equal(cookieRestore.user.id, guestIdA, 'Signed cookie restores the original account');
+    assert.equal(cookieRestore.user.hearts,46.3);
+    const recoveryToken=firstA.cookie.split('=')[1];
+    assert.equal((await request('/account/state',recoveryToken)).status,401,'Recovery JWT cannot serve as an API bearer');
+    const fakeTester=await request('/auth/guest',firstA.token,{isTester:true},{Cookie:firstA.cookie,'X-Azit-Tester':'1'});
+    assert.equal(fakeTester.restored,true,'valid bearer session must be recognized as restored');
+    assert.equal(fakeTester.restoredByDevice,false,'bearer session must not be identified as cookie recovery');
+    assert.equal(fakeTester.user.id,guestIdA);
+    assert.equal(fakeTester.user.isTester,false,'Client cannot hide customer activity by claiming tester status');
+    const spoofedAdmin=await request('/auth/guest',null,{},{Cookie:firstA.cookie+'; __Host-azit_admin=forged'});
+    assert.equal(spoofedAdmin.user.isTester,false,'Admin cookie presence is not proof');
 
     // 3. 다른 기기 B에서 접속 시뮬레이션
     const devB = 'dev_5555666677778888';
@@ -120,6 +144,8 @@ async function request(route, token, body, headers = {}, method = body === undef
     });
     assert.equal(verifyRes.status, 200);
     assert.equal(verifyRes.bonusAwarded, true);
+    assert.match(verifyRes.setCookie,/Expires=Thu, 01 Jan 1970/i,'phone login should expire guest recovery cookie');
+    assert(!/Max-Age=31536000/i.test(verifyRes.setCookie),'clear cookie must not retain a one-year max age');
 
     // 이제 기기 A는 정회원(01012345678) 기기임.
     // 시크릿 탭에서 토큰 없이 새 게스트를 요청하면 웰컴 50하트가 중복 발급되지 않고 0하트여야 함!
@@ -127,7 +153,7 @@ async function request(route, token, body, headers = {}, method = body === undef
     assert.equal(postAuthIncognito.status, 200);
     assert.equal(postAuthIncognito.user.hearts, 0, '이미 웰컴 하트를 소진/인증한 기기에서는 새 게스트에 50하트 미지급 (0하트)');
 
-    // 5. 공인 IP 기준 시크릿 모드 / 디바이스 ID 위조 파밍 차단 검증
+    // 5. 공인 IP를 공유하는 서로 다른 브라우저는 각각 체험할 수 있다.
     const pubIp = '203.0.113.88';
     const devC = 'dev_7777888899990000';
     const firstC = await request('/auth/guest', null, { deviceId: devC }, { 'X-Device-Id': devC, 'X-Forwarded-For': pubIp });
@@ -138,12 +164,12 @@ async function request(route, token, body, headers = {}, method = body === undef
     const sentC = await request('/chat/send', firstC.token, { characterId: 'chaewon', message: '테스트 대화', messageId: 'm_test_dev_c' });
     assert.equal(sentC.heartsRemaining, 46.3);
 
-    // 기기 C가 디바이스 ID를 변조하여 시크릿 탭에서 다시 50하트를 얻으려 시도
+    // 동일 IP를 사용하는 별도 브라우저에서 새로운 기기 ID로 접속한다.
     const devFake = 'dev_fake_random_99999';
     const incognitoC = await request('/auth/guest', null, { deviceId: devFake }, { 'X-Device-Id': devFake, 'X-Forwarded-For': pubIp });
     assert.equal(incognitoC.status, 200);
-    assert.equal(incognitoC.user.id, firstC.user.id, '동일 IP+UA 환경이므로 기존 게스트 계정으로 자동 복원');
-    assert.equal(incognitoC.user.hearts, 46.3, '50하트가 새로 지급되지 않고 소진된 잔여 하트(46.3) 유지 (파밍 차단)');
+    assert.notEqual(incognitoC.user.id, firstC.user.id, 'Shared IP and UA cannot restore someone else’s chat');
+    assert.equal(incognitoC.user.hearts, 50, '공유 IP의 다른 기기에도 최초 체험 하트가 지급된다');
 
     // 6. 하트를 모두 소진(0개)한 후 시크릿 모드로 접속 시 0하트 유지 (파밍 원천 차단)
     const pubIp2 = '203.0.113.99';
@@ -160,7 +186,11 @@ async function request(route, token, body, headers = {}, method = body === undef
     assert.equal(incognitoD.status, 200);
     assert.equal(incognitoD.user.hearts, 0, '하트를 다 쓰고 시크릿 탭으로 들어와도 50하트가 생기지 않고 0하트 유지');
 
-    console.log('PASS: Guest accounts bound by device, incognito 50-heart farming blocked successfully');
+    const logoutGuest=await request('/auth/guest',null,{},{'X-Device-Id':'dev_logout_test_123456'});
+    const logout=await request('/auth/logout',logoutGuest.token,{});
+    assert.equal(logout.status,200);assert.match(logout.setCookie,/Expires=Thu, 01 Jan 1970/i,'logout must expire the cookie');assert(!/Max-Age=31536000/i.test(logout.setCookie));
+    const afterLogout=await request('/auth/guest',null,{}, {Cookie:logoutGuest.cookie});assert.notEqual(afterLogout.user.id,logoutGuest.user.id,'old guest cookie cannot restore the logged-out account');
+    console.log('PASS: signed-cookie guest recovery, session JWT purpose isolation, untrusted tester rejection and shared-IP/device account isolation');
   } catch (e) {
     console.error(e);
     process.exitCode = 1;

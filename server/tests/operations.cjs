@@ -7,6 +7,13 @@ async function stop(){if(child&&child.exitCode===null){const exit=new Promise(r=
 async function req(route,{method='GET',body,token,cookie,headers={}}={}){const r=await fetch(base+'/api'+route,{method,headers:{'Content-Type':'application/json',Origin:origin,'X-Azit-Admin':'1',...(token?{Authorization:'Bearer '+token}:{}),...(cookie?{Cookie:cookie}:{}),...headers},...(body===undefined?{}:{body:JSON.stringify(body)})});let d;try{d=await r.json();}catch{d={};}return {status:r.status,data:d,cookie:r.headers.get('set-cookie'),cache:r.headers.get('cache-control')};}
 (async()=>{try{
  await start();sql=new DatabaseSync(env.SQLITE_FILE);
+ const products=await fetch(base+'/products'),productsCsp=products.headers.get('content-security-policy');
+ assert.match(await products.text(),/analytics\.js\?v=20261108-page-location/);
+ assert.match(productsCsp,/script-src 'self' https:\/\/www\.googletagmanager\.com/);
+ assert.match(productsCsp,/connect-src 'self' https:\/\/www\.google-analytics\.com/);
+ assert.match(productsCsp,/script-src[^;]+https:\/\/connect\.facebook\.net/);
+ assert.match(productsCsp,/connect-src[^;]+https:\/\/www\.facebook\.com/);
+ const guide=await fetch(base+'/guide');assert.match(guide.headers.get('content-security-policy'),/script-src 'self';/);
  const legacyAdmin = await fetch(base + '/admin');
  assert.equal(legacyAdmin.status, 404, 'Legacy /admin must return 404 to deceive scanners');
  const legacyAdminHtml = await fetch(base + '/admin.html');
@@ -29,6 +36,15 @@ async function req(route,{method='GET',body,token,cookie,headers={}}={}){const r
  assert.equal((await req('/admin/analytics',{method:'PUT',cookie,body:{measurementId:'G-ABCDEF1234'},headers:{'X-Azit-Admin':''}})).status,403);
  assert.equal((await req('/support/tickets',{method:'POST',token:guest.token,body:{category:'other',subject:'테스트',body:'내용'}})).status,403,'Guest must verify phone');
  const created=await req('/support/tickets',{method:'POST',token:memberToken,body:{category:'hearts',subject:'잔액 확인',body:'하트 사용 내역을 확인해주세요.'}});assert.equal(created.status,201);const ticketId=created.data.ticket.id;
+ assert.equal((await req('/admin/tickets/'+ticketId+'/privacy-inventory',{cookie})).status,404,'inventory is limited to privacy-request tickets');
+ const old=Date.now()-4*366*86400000;sql.prepare('UPDATE support_tickets SET updated_at=? WHERE id=?').run(old,ticketId);
+ const review=await req('/admin/tickets?review=1',{cookie});assert.equal(review.status,200);assert.equal(review.data.retentionReview.total,1);assert.equal(review.data.items[0].id,ticketId);assert.equal((await req('/admin/tickets?review=1',{token:memberToken})).status,401);
+ const customerList=await req('/support/tickets',{token:memberToken});assert(!Object.hasOwn(customerList.data,'retentionReview'),'aggregate review data is admin only');sql.prepare('UPDATE support_tickets SET updated_at=? WHERE id=?').run(Date.now(),ticketId);
+ const privacy=await req('/support/tickets',{method:'POST',token:memberToken,body:{category:'privacy_delete',subject:'합성 요청',body:'합성 내용'}});assert.equal(privacy.status,201);
+ sql.prepare('UPDATE support_tickets SET created_at=?,updated_at=?,status=? WHERE id=?').run(Date.now()-8*86400000,Date.now(),'answered',privacy.data.ticket.id);
+ const attention=await req('/admin/tickets?privacyAged=1',{cookie});assert.equal(attention.data.privacyAttention.total,1);assert.equal(attention.data.items[0].id,privacy.data.ticket.id,'recent acknowledgement does not reset request age');
+ assert(!Object.hasOwn((await req('/support/tickets',{token:memberToken})).data,'privacyAttention'));sql.prepare("UPDATE support_tickets SET status='closed' WHERE id=?").run(privacy.data.ticket.id);
+ assert.equal((await req('/admin/tickets?privacyAged=1',{cookie})).data.privacyAttention.total,0);
  assert.equal((await req('/support/tickets/'+ticketId,{token:other.token})).status,404,'Ticket isolation');
  assert.equal((await req('/support/tickets/'+ticketId+'/replies',{method:'POST',token:other.token,body:{body:'타 계정 접근'}})).status,404);
  assert.equal((await req('/admin/tickets/'+ticketId+'/replies',{method:'POST',cookie,body:{body:'내부 운영 기록',internal:true}})).status,200);

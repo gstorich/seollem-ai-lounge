@@ -19,6 +19,14 @@ for(const url of urls){const parsed=new URL(url);assert.equal(parsed.origin,'htt
  assert(/<meta name="description" content="[^"]{20,}"/.test(html));assert(/<html lang="ko"/.test(html));
 }
 assert(urls.includes('https://azitchat.com/support'),'Public customer help must be discoverable');
+assert(urls.includes('https://azitchat.com/guide'),'Public starting guide must be discoverable');
+const guide=read('guide.html');
+assert.equal((guide.match(/<h1(?:\s|>)/g)||[]).length,1);
+assert(guide.includes('href="/?start=1"')&&guide.includes('href="/support"'));
+assert(read('index.html').includes('href="/guide"')&&read('about.html').includes('href="/guide"'));
+const guideGraph=JSON.parse(guide.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1])['@graph'];
+assert(guideGraph.some(n=>n['@type']==='WebPage'&&n.url==='https://azitchat.com/guide'));
+assert(guideGraph.some(n=>n['@type']==='BreadcrumbList'));
 assert(!urls.some(u=>/admin|billing|complete|20261019-v|20261018-initial/.test(u)));
 const support=read('support.html');
 assert(support.includes('id="help-guide"'),'Useful help must be in the initial HTML');

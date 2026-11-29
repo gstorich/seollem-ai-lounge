@@ -35,6 +35,9 @@ delta.retirements=[{memoryId:result.memory.userFacts[0].id,sourceId:'correction'
 const corrected=context.parseTurn(JSON.stringify({memory:delta,reply:'옥수수차 쪽이군요',roomLeft:false}),nextContext);
 assert.equal(corrected.memory.userFacts.length,1);assert.match(corrected.memory.userFacts[0].text,/옥수수차/);
 assert.equal(corrected.memory.openThreads.length,1,'Correcting a preference cannot delete an unrelated promise');
+const inventedOldSource=structuredClone(delta);
+inventedOldSource.retirements=[];inventedOldSource.userFacts=[{text:'근거 없이 덧붙인 사용자 사실',sourceId:'old-user'}];
+assert.throws(()=>context.parseTurn(JSON.stringify({memory:inventedOldSource,reply:'알겠어요',roomLeft:false}),nextContext),/UNGROUNDED/,'A legacy note category alone must not establish the speaker for a new fact');
 const invalid=structuredClone(baseMemory);invalid.userFacts[0].sourceId='reply_current';
 assert.throws(()=>context.parseTurn(JSON.stringify({memory:invalid,reply:'잘못된 사실',roomLeft:false}),prepared),/UNGROUNDED/);
 const greeting=context.prepare([{id:'greet',role:'user',content:'서버 인사 생성 지시'}],null,{kind:'greeting'});

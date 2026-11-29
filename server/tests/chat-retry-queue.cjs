@@ -1,0 +1,12 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const html=fs.readFileSync('index.html','utf8'),start=html.indexOf('    async function retryGeneratedReply('),end=html.indexOf('    async function fetchLLMResponse(',start);assert(start>=0&&end>start);
+const char={id:'a',name:'시험'},state={currentChar:char,isAiBusy:false,messageTurnId:1,roomLeft:false,pendingUserMessages:[]},window={ApiClient:{user:{id:'owner'}},AzitRoomEpoch:{get:()=>1}};let release,drains=0;
+const context={state,window,showTypingIndicator(){},hideTypingIndicator(){},updateHeaderDefaultStatus(){},hasPendingForCurrentRoom:()=>state.pendingUserMessages.length>0,fetchLLMResponse:()=>new Promise(r=>release=r),async runRealisticReplySequence(){assert.equal(state.isAiBusy,true);},async processPendingUserMessagesNow(c){assert.equal(c.id,'a');assert.equal(state.isAiBusy,false,'the queue must be released before draining');drains++;state.pendingUserMessages=[];}};
+vm.createContext(context);vm.runInContext(html.slice(start,end),context);
+(async()=>{const first=context.retryGeneratedReply(char,'먼저','id');state.pendingUserMessages.push({charId:'a',text:'다음'});release({bubbles:['응답']});await first;assert.equal(drains,1);assert.equal(state.isAiBusy,false);
+ const second=context.retryGeneratedReply(char,'다시','other');state.pendingUserMessages.push({charId:'a',text:'대기'});window.ApiClient.user.id='different';release({bubbles:['응답']});await second;assert.equal(drains,1,'an old account must not drain a new account queue');
+ state.pendingUserMessages=[];state.isAiBusy=false;window.ApiClient.user.id='owner';const third=context.retryGeneratedReply(char,'이전 방','third');state.currentChar={id:'b'};state.isAiBusy=true;release({bubbles:['응답']});await third;assert.equal(state.isAiBusy,true,'an old room must not reset the new room busy state');assert.equal(drains,1);
+ state.currentChar=char;state.isAiBusy=false;const fourth=context.retryGeneratedReply(char,'옛 요청','fourth');state.retryUiEpoch=1;state.isAiBusy=true;release({bubbles:['응답']});await fourth;assert.equal(state.isAiBusy,true,'returning to the same room must not let an old retry reset a newer operation');assert.equal(drains,1);
+ console.log('PASS retry: pending messages resume after reply without crossing account boundaries');
+})().catch(e=>{console.error(e);process.exitCode=1});

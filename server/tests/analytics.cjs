@@ -17,6 +17,13 @@ async function run(consent,pathname='/',dnt='0',search='?phone=01099999999',test
  assert(calls.some(x=>x[0]==='event'&&x[1]==='chat_message_sent'));
  const serialized=JSON.stringify(calls);assert(!serialized.includes('01099999999'));assert(!serialized.includes('private-message'));assert(!serialized.includes('user_id'));
  const config=calls.find(x=>x[0]==='config')[2];assert.equal(config.cookie_expires,180*86400);assert.equal(config.cookie_update,false);assert.equal(config.send_page_view,false);assert.equal(config.allow_google_signals,false);assert.equal(config.allow_ad_personalization_signals,false);assert.equal(config.page_location,'https://azitchat.com/');assert.equal(config.page_referrer,'https://example.com');
+ for(const page of ['/products','/billing','/payment/complete']){
+  const result=await run('granted',page,'0','?phone=01099999999');
+  const pageCalls=result.context.dataLayer.map(x=>Array.from(x));
+  assert.equal(pageCalls.find(x=>x[0]==='config')[2].page_location,'https://azitchat.com'+page);
+  assert.equal(pageCalls.find(x=>x[0]==='event'&&x[1]==='page_view')[2].page_location,'https://azitchat.com'+page);
+  assert(!JSON.stringify(pageCalls).includes('01099999999'));
+ }
  const campaign='utm_source=google&utm_medium=cpc&utm_campaign=azit_purchase_kr_m40_70_v1&utm_content=search_ai';
  const tagged=await run('granted','/','0','?'+campaign+'&phone=01099999999&gclid=private-click&fbclid=private-meta&utm_term=private-query');
  const taggedCalls=tagged.context.dataLayer.map(x=>Array.from(x));

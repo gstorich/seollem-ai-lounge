@@ -1,0 +1,22 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'azit-merge-read-'));
+Object.assign(process.env,{NODE_ENV:'test',DATABASE_FILE:path.join(dir,'legacy.json'),SQLITE_FILE:path.join(dir,'db.sqlite'),AZIT_ARCHIVE_KEY:crypto.randomBytes(32).toString('hex')});
+const db=require('../services/dbService'),storage=require('../services/objectStorage'),archive=require('../services/conversationArchive');
+const objects=new Map();let release,started,block=true;
+storage.configured=()=>true;
+storage.putVerified=async(key,bytes)=>{objects.set(key,Buffer.from(bytes));return {sha256:storage.hash(bytes)};};
+storage.get=async key=>{if(block){started();await new Promise(resolve=>release=resolve);}return objects.get(key);};
+(async()=>{try{
+ db.createUser({id:'member'});const member=db.linkPhone('member','01000000001').user;
+ db.createUser({id:'guest'});db.createUser({id:'other'});
+ db.appendMessages('guest','room',[{id:'guest-msg',sender:'user',text:'guest fixture',createdAt:100}]);
+ db.appendMessages('other','room',[{id:'other-msg',sender:'user',text:'other fixture',createdAt:101}]);
+ await archive.archiveBatch();db.sql.prepare("UPDATE conversation_messages SET data=json_object('archiveCold',1)").run();
+ const waiting=new Promise(resolve=>started=resolve);const pending=archive.page('guest','room');await waiting;
+ db.linkPhone('guest','01000000001');assert.equal(db.resolveUserId('guest'),member.id);
+ block=false;release();await assert.rejects(pending,e=>e.status===409||e.status===503,'an in-flight read must not return stale account contents after merging');
+ const merged=await archive.page(member.id,'room');assert.deepEqual(merged.messages.map(m=>m.text),['guest fixture']);
+ const other=await archive.page('other','room');assert.deepEqual(other.messages.map(m=>m.text),['other fixture']);
+ console.log('PASS in-flight archive read fails closed on account merge and both accounts retain isolated records');
+ }finally{db.sql.close();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1});

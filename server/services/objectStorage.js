@@ -19,5 +19,5 @@ async function request(method,key,body=Buffer.alloc(0),query={}){
 }
 async function putVerified(key,plain){const encrypted=pack(plain);await request('PUT',key,encrypted);const restored=unpack(await request('GET',key));if(hash(restored)!==hash(plain))throw Error('R2_VERIFY_FAILED');return {sha256:hash(plain),bytes:encrypted.length};}
 async function get(key){return unpack(await request('GET',key));}
-async function list(prefix){let token='',items=[];do{const xml=(await request('GET','',undefined,{'list-type':'2',prefix,...(token?{'continuation-token':token}:{})})).toString();const decode=s=>s.replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>');for(const match of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)){const key=/<Key>([\s\S]*?)<\/Key>/.exec(match[1])?.[1];if(key)items.push(decode(key));}token=/<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/.exec(xml)?.[1]||'';}while(token);return items;}
+async function list(prefix){return require('./objectListing').listAll(prefix,async token=>(await request('GET','',undefined,{'list-type':'2',prefix,...(token?{'continuation-token':token}:{})})).toString());}
 module.exports={configured,settings,hash,pack,unpack,putVerified,get,list,remove:key=>request('DELETE',key)};

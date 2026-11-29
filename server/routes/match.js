@@ -5,16 +5,31 @@ const dbService = require('../services/dbService');
 const { requireAuth } = require('../middleware/auth');
 const { eligibility } = require('../services/matchAccess');
 const matchPhotos = require('../../matchPhotos');
+const crypto=require('node:crypto');
+const { gzipSync } = require('node:zlib');
+dbService.sql.exec('CREATE TABLE IF NOT EXISTS match_request_receipts(user_id TEXT NOT NULL,request_id TEXT NOT NULL,body_hash TEXT NOT NULL,result TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(user_id,request_id)); CREATE INDEX IF NOT EXISTS match_receipts_created ON match_request_receipts(created_at)');
+const RECEIPT_TTL=24*60*60*1000;
 const photoOwnersFor = user => matchPhotos.roomPhotoOwners(user.savedRooms,id=>characterService.getCharacterById(id));
 const photoConflict = res => res.status(409).json({success:false,error:'MATCH_PHOTO_IN_USE',message:'대화 목록에 같은 프로필 사진의 상대가 있어요. 다른 상대를 소개받아 주세요.'});
 
-// GET /api/match/characters
+let catalogResponse;
+// Public profiles only. Always revalidate so pauses and safety holds take effect.
 router.get('/characters', (req, res) => {
-  res.set('Cache-Control','no-store');
-  const version=characterService.catalogVersion();
-  if(req.query.version===version)return res.json({success:true,version,unchanged:true});
-  const characters = characterService.getAllCharacters();
-  return res.json({ success: true, version, characters });
+  const version = characterService.catalogVersion();
+  if (req.query.version === version) return res.json({ success: true, version, unchanged: true });
+  if (catalogResponse?.version !== version) {
+    const json = JSON.stringify({ success: true, version, characters: characterService.getAllCharacters() });
+    catalogResponse = { version, json, gzip: gzipSync(json) };
+  }
+  res.vary('Accept-Encoding');
+  res.set('Cache-Control', 'public, no-cache');
+  res.set('ETag', `W/"azit-catalog-${version}"`);
+  res.type('application/json');
+  if (req.acceptsEncodings('gzip', 'identity') === 'gzip') {
+    res.set('Content-Encoding', 'gzip');
+    return res.send(catalogResponse.gzip);
+  }
+  return res.send(catalogResponse.json);
 });
 
 router.get('/eligibility', requireAuth, (req, res) => {
@@ -25,6 +40,13 @@ router.get('/eligibility', requireAuth, (req, res) => {
 // POST /api/match/request
 router.post('/request', requireAuth, require('../services/legalService').requireAcceptance, (req, res) => {
   const user = req.user;
+  const requestId=req.body.requestId;
+  if(requestId!==undefined&&(typeof requestId!=='string'||!/^m_[0-9a-f-]{36}$/i.test(requestId)))return res.status(400).json({success:false,error:'INVALID_MATCH_REQUEST'});
+  const bodyHash=requestId?crypto.createHash('sha256').update(JSON.stringify(req.body)).digest('hex'):null;
+  if(requestId){
+    const receipt=dbService.sql.prepare('SELECT body_hash,result FROM match_request_receipts WHERE user_id=? AND request_id=? AND created_at>?').get(user.id,requestId,Date.now()-RECEIPT_TTL);
+    if(receipt){if(receipt.body_hash!==bodyHash)return res.status(409).json({success:false,error:'MATCH_REQUEST_CONFLICT',message:'요청 정보가 달라 다시 선택해주세요.'});return res.json(JSON.parse(receipt.result));}
+  }
   const access = eligibility(user);
   if (!access.canMatch) return res.status(402).json({
     success: false, error: 'INSUFFICIENT_HEARTS', ...access,
@@ -42,7 +64,11 @@ router.post('/request', requireAuth, require('../services/legalService').require
   const photoOwners=photoOwnersFor(user);
   let matchedChar=characterId?characterService.getCharacterById(characterId):characterService.findMatch(selectionFilters,[...metIds],photoOwners);
   if(matchedChar&&matchPhotos.conflicts(matchedChar,photoOwners))return photoConflict(res);
-  if(matchedChar&&metIds.has(matchedChar.id)&&!allowRepeat)return res.status(409).json({success:false,error:'MATCH_ALREADY_MET',message:'이미 만난 상대입니다. 대화 목록에서 이어가세요.',metCharIds:[...metIds]});
+  // A response can be lost after selection but before the browser creates a room.
+  // Permit an explicit retry only for that last selection, never a deleted or
+  // previously active conversation.
+  const recoverable=Boolean(characterId&&matchedChar&&require('../services/matchRecovery').canRecover(user,matchedChar.id));
+  if(matchedChar&&metIds.has(matchedChar.id)&&!allowRepeat&&!recoverable)return res.status(409).json({success:false,error:'MATCH_ALREADY_MET',message:'이미 만난 상대입니다. 대화 목록에서 이어가세요.',metCharIds:[...metIds]});
   if(!matchedChar&&allowRepeat){
     const pool=characterService.getAllCharacters().filter(c=>characterService.matchesFilters(c,selectionFilters)&&metIds.has(c.id)&&!user.savedRooms?.[c.id]?.roomLeft&&c.id!==req.body.excludeCharacterId&&!matchPhotos.conflicts(c,photoOwners));
     const activity=require('../../roomList').activity;
@@ -56,29 +82,22 @@ router.post('/request', requireAuth, require('../services/legalService').require
   const repeated=metIds.has(matchedChar.id);
   if(repeated&&user.savedRooms?.[matchedChar.id]?.roomLeft)return res.status(400).json({success:false,error:'ROOM_LEFT',message:'종료된 대화는 다시 소개하지 않습니다. 다른 상대를 선택해주세요.'});
 
-  // 추천 로깅 (7:3 Bandit telemetry)
-  const mode = matchedChar._matchMode || (characterId ? 'direct_choice' : 'popular_exploitation');
-  if (dbService.recordMatchRecommendation) {
-    dbService.recordMatchRecommendation(user.id, matchedChar.id, mode, filters || user.matchFilter);
-  }
-
-  // Update met character history
-  dbService.reopenRoom(user.id,matchedChar.id);
+  const mode = matchedChar._matchMode || (characterId ? 'direct_choice' : 'random_repeat');
   metIds.add(matchedChar.id);
-
-  dbService.updateUser(user.id, {
-    metCharIds: [...metIds],
-    prevCharId: matchedChar.id
+  const result={success:true,character:characterService.publicProfile(matchedChar),matchMode:mode,repeated,metCharIds:[...metIds],...access};
+  // Commit the selected character and retry receipt together. A lost HTTP response
+  // can then be replayed without consuming another character.
+  dbService.transaction(()=>{
+    if(dbService.recordMatchRecommendation)dbService.recordMatchRecommendation(user.id,matchedChar.id,mode,filters||user.matchFilter);
+    dbService.reopenRoom(user.id,matchedChar.id);
+    dbService.updateUser(user.id,{metCharIds:[...metIds],prevCharId:matchedChar.id});
+    require('../services/matchRecovery').remember(user.id,matchedChar.id);
+    if(requestId){
+      dbService.sql.prepare('DELETE FROM match_request_receipts WHERE created_at<?').run(Date.now()-RECEIPT_TTL);
+      dbService.sql.prepare('INSERT INTO match_request_receipts VALUES(?,?,?,?,?)').run(user.id,requestId,bodyHash,JSON.stringify(result),Date.now());
+    }
   });
-
-  return res.json({
-    success: true,
-    character: characterService.publicProfile(matchedChar),
-    matchMode: mode,
-    repeated,
-    metCharIds:[...metIds],
-    ...access
-  });
+  return res.json(result);
 });
 
 // POST /api/match/recall-previous

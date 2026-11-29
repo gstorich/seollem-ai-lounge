@@ -4,24 +4,32 @@ const config=require('../config');
 const {checkPassword,passwordVersion,cookieName,requireAdmin,requireAdminOrigin}=require('../middleware/admin');
 const ops=require('../services/operationsService');
 const sms=require('../services/smsService');
+const mfa=require('../services/adminMfa');
+function issueSession(res){const token=jwt.sign({role:'admin',version:passwordVersion(),...mfa.claims()},config.jwtSecret,{audience:'azit-admin',expiresIn:'1h',jwtid:require('node:crypto').randomUUID()});res.cookie(cookieName,token,{httpOnly:true,secure:config.nodeEnv==='production',sameSite:'strict',path:'/',maxAge:3600000});}
 router.use((req,res,next)=>{res.set('Cache-Control','no-store');next();});
 router.use(requireAdminOrigin);
 const {rateLimit}=require('express-rate-limit');
+const loginFailures=require('../services/adminLoginFailures');
 router.post('/session',rateLimit({windowMs:15*60000,limit:5,skipSuccessfulRequests:true,standardHeaders:true,legacyHeaders:false,message:{error:'로그인 시도가 많습니다. 15분 후 다시 시도해주세요.'}}),(req,res)=>{
- if(!checkPassword(req.body.password))return res.status(401).json({success:false,error:'비밀번호를 확인해주세요.'});
- const token=jwt.sign({role:'admin',version:passwordVersion()},config.jwtSecret,{audience:'azit-admin',expiresIn:'1h'});
- res.cookie(cookieName,token,{httpOnly:true,secure:config.nodeEnv==='production',sameSite:'strict',path:'/',maxAge:3600000});
+ if(loginFailures.blocked(req.ip))return res.status(429).json({error:'로그인 시도가 많습니다. 15분 후 다시 시도해주세요.'});
+ if(!checkPassword(req.body.password)){loginFailures.failure(req.ip);return res.status(401).json({success:false,error:'비밀번호를 확인해주세요.'});}
+ if(mfa.status().enabled&&!mfa.verify(req.body.code)){loginFailures.failure(req.ip);return res.status(401).json({success:false,mfaRequired:true,error:'인증 앱의 새 인증번호 또는 사용하지 않은 복구 코드를 입력해주세요.'});}
+ loginFailures.success(req.ip);
+ issueSession(res);
  ops.audit('operator','admin_login','session');res.json({success:true});
 });
 router.use(requireAdmin);
+router.use('/security',require('./adminSecurity'));
 router.use('/ai-reports',require('./adminAiReports'));
 router.use('/characters',require('./adminCharacters'));
 router.use('/commerce',require('./adminCommerce'));
+router.get('/journey',(req,res)=>res.json({success:true,...require('../services/journeyService').summary(req.query.days)}));
 router.get('/funnel',(req,res)=>res.json({success:true,...require('../services/funnelInsights').insights(req.query.days)}));
 router.get('/acquisitions',(req,res)=>{const days=[7,30,90,0].includes(Number(req.query.days))?Number(req.query.days):30;const db=require('../services/dbService');const stats=db.getAcquisitionStats(days);ops.audit(req.admin.id,'acquisition_stats_view','acquisitions',{days});res.json({success:true,...stats});});
 router.get('/advertising',(req,res)=>res.json({success:true,...require('../services/advertisingService').diagnostics()}));
 router.get('/session',(req,res)=>res.json({success:true,operator:'관리자'}));
-router.delete('/session',(req,res)=>{res.clearCookie(cookieName,{httpOnly:true,secure:config.nodeEnv==='production',sameSite:'strict',path:'/'});res.json({success:true});});
+router.get('/storage-health',async(req,res)=>{const service=require('../services/storageHealth');const [jobs,disks,retention]=await Promise.all([service.inspect(),service.inspectDisks(),service.inspectBackupRetention()]);res.json({success:true,...jobs,disks,retention});});
+router.delete('/session',(req,res)=>{const raw=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.slice(cookieName.length+1);require('../services/sessionRevocation').revoke(raw,jwt.decode(raw).exp*1000);res.clearCookie(cookieName,{httpOnly:true,secure:config.nodeEnv==='production',sameSite:'strict',path:'/'});res.json({success:true});});
 const page=req=>Math.max(0,Math.min(10000,parseInt(req.query.page)||0));
 router.get('/overview',(req,res)=>res.json({success:true,...ops.overview([7,30,90].includes(Number(req.query.days))?Number(req.query.days):30),runtime:{model:config.geminiModel,smsConfigured:sms.configured(),uptimeSeconds:Math.floor(process.uptime()),paymentEnabled:require('../services/portoneGateway').ready('payment')},analytics:{measurementId:ops.setting('ga_measurement_id')??config.gaMeasurementId,propertyId:ops.setting('ga_property_id')??config.gaPropertyId}}));
 router.get('/safety-monitoring',(req,res)=>{const result=require('../services/safetyMonitoring').list(page(req),[7,30].includes(Number(req.query.days))?Number(req.query.days):30);ops.audit(req.admin.id,'safety_monitoring_view','events',{page:page(req)});res.json({success:true,...result});});
@@ -79,10 +87,19 @@ router.post('/customers/:id/adult-verification',(req,res)=>{
  if(!result)return res.sendStatus(404);
  res.json({success:true,...result});
 });
-router.get('/tickets',(req,res)=>res.json({success:true,...ops.tickets(null,['open','in_progress','answered','closed'].includes(req.query.status)?req.query.status:'all',page(req))}));
+router.get('/tickets',(req,res)=>res.json({success:true,...ops.tickets(null,['open','in_progress','answered','closed'].includes(req.query.status)?req.query.status:'all',page(req),req.query.category==='privacy'?'privacy':'all',req.query.review==='1',req.query.privacyAged==='1')}));
 router.get('/tickets/:id',(req,res)=>{const ticket=ops.getTicket(req.params.id);if(!ticket)return res.sendStatus(404);ops.audit(req.admin.id,'ticket_view',ticket.id);res.json({success:true,ticket});});
+router.get('/tickets/:id/privacy-inventory',(req,res)=>{
+ const ticket=ops.getTicket(req.params.id);if(!ticket||!ticket.category.startsWith('privacy_'))return res.sendStatus(404);
+ let reader;
+ try{
+  const {DatabaseSync}=require('node:sqlite');reader=new DatabaseSync(config.sqliteFile,{readOnly:true});reader.exec('PRAGMA query_only=ON; BEGIN');
+  const inventory=require('../../ops/oci/privacy-inventory.cjs').inventory(reader,ticket.user_id);reader.exec('ROLLBACK');reader.close();reader=null;
+  ops.audit(req.admin.id,'privacy_inventory_view',ticket.id);res.json({success:true,inventory});
+ }catch{try{reader?.close();}catch{}res.status(503).json({error:'개인정보 보관 범위를 확인하지 못했습니다. 잠시 후 다시 시도해주세요.'});}
+});
 router.post('/tickets/:id/replies',(req,res)=>{const body=String(req.body.body||'').trim();if(!body||body.length>5000)return res.status(400).json({error:'답변은 1~5,000자입니다.'});try{const ticket=ops.reply(req.params.id,req.admin.id,body,req.body.internal===true);if(!ticket)return res.sendStatus(404);res.json({success:true,ticket});}catch(e){res.status(400).json({error:e.message});}});
-router.patch('/tickets/:id',(req,res)=>{if(!['open','in_progress','answered','closed'].includes(req.body.status))return res.status(400).json({error:'상태를 확인해주세요.'});if(!ops.setStatus(req.params.id,req.admin.id,req.body.status))return res.sendStatus(404);res.json({success:true});});
+router.patch('/tickets/:id',(req,res)=>{if(!['open','in_progress','answered','closed'].includes(req.body.status))return res.status(400).json({error:'상태를 확인해주세요.'});try{if(!ops.setStatus(req.params.id,req.admin.id,req.body.status))return res.sendStatus(404);res.json({success:true});}catch(e){res.status(e.status===400?400:500).json({error:e.status===400?e.message:'상태 변경에 실패했습니다. 잠시 후 다시 시도해주세요.'});}});
 router.get('/audit',(req,res)=>res.json({success:true,items:ops.audits(page(req))}));
 router.put('/analytics',(req,res)=>{const id=String(req.body.measurementId||'').trim(),property=String(req.body.propertyId||'').trim();if((id&&!/^G-[A-Z0-9]{6,20}$/.test(id))||(property&&!/^\d{5,20}$/.test(property)))return res.status(400).json({error:'GA4 측정 ID와 속성 ID를 확인해주세요.'});ops.setAnalytics(req.admin.id,id,property);res.json({success:true});});
 module.exports=router;

@@ -1,0 +1,5 @@
+'use strict';
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const source=fs.readFileSync(require('node:path').join(__dirname,'../../analytics.js'),'utf8');let choice=null;const panel={hidden:false};
+const context={location:{pathname:'/',search:'',hash:'',origin:'https://example.test'},navigator:{doNotTrack:'1'},localStorage:{getItem:key=>key==='azit_analytics_consent'?choice:null},sessionStorage:{getItem:()=>null},document:{cookie:'',getElementById:id=>id==='analyticsConsent'?panel:null,addEventListener(){}},addEventListener(){},URL,URLSearchParams};context.window=context;vm.runInNewContext(source,context);
+context.AzitAnalytics.setChatView(true);assert.equal(panel.hidden,true);assert.equal(choice,null);context.AzitAnalytics.setChatView(false);assert.equal(panel.hidden,false);choice='denied';panel.hidden=true;context.AzitAnalytics.setChatView(false);assert.equal(panel.hidden,true);assert.equal(choice,'denied');console.log('PASS optional cookie prompt avoids blocking chat without changing consent');

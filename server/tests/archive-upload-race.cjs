@@ -1,0 +1,21 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'azit-archive-race-'));
+Object.assign(process.env,{NODE_ENV:'test',DATABASE_FILE:path.join(dir,'legacy.json'),SQLITE_FILE:path.join(dir,'db.sqlite'),AZIT_ARCHIVE_KEY:crypto.randomBytes(32).toString('hex')});
+const db=require('../services/dbService'),storage=require('../services/objectStorage'),archive=require('../services/conversationArchive');
+const objects=new Map();let release,started;storage.configured=()=>true;
+storage.putVerified=async(key,plain)=>{objects.set(key,Buffer.from(plain));if(!started){started=true;await new Promise(resolve=>release=resolve);}return {sha256:storage.hash(plain)};};
+storage.get=async key=>{if(!objects.has(key))throw Error('missing');return objects.get(key);};
+(async()=>{try{
+ db.createUser({id:'fixture'});
+ db.appendMessages('fixture','room',[{id:'removed',sender:'user',text:'old',createdAt:100},{id:'changed',sender:'user',text:'old',createdAt:101},{id:'kept',sender:'user',text:'kept',createdAt:102}]);
+ const pending=archive.archiveBatch();assert(release,'upload must be pending');
+ db.sql.prepare("DELETE FROM conversation_messages WHERE user_id='fixture' AND message_id='removed'").run();
+ db.sql.prepare("UPDATE conversation_messages SET data=? WHERE user_id='fixture' AND message_id='changed'").run(JSON.stringify({id:'changed',sender:'user',text:'new',createdAt:101}));
+ release();assert.equal(await pending,1,'only persisted archive references count as archived');
+ const refs=()=>db.sql.prepare("SELECT message_id FROM archive_message_refs WHERE user_id='fixture' ORDER BY message_id").all().map(x=>x.message_id);
+ assert.deepEqual(refs(),['kept'],'only unchanged rows can acquire an archive reference');
+ assert.equal(await archive.archiveBatch(),1);assert.deepEqual(refs(),['changed','kept']);
+ const rows=db.sql.prepare("SELECT * FROM conversation_messages WHERE user_id='fixture' ORDER BY message_id").all();
+ const restored=await archive.hydrateRows(rows,{preferArchive:true});assert.equal(restored.find(x=>x.id==='changed').text,'new');assert.equal(restored.find(x=>x.id==='kept').text,'kept');
+ console.log('PASS archive upload race: removed and changed rows receive no stale references; changed data archives on retry');
+}finally{db.sql.close();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1});

@@ -10,7 +10,7 @@
   return [...messages.values()].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
  }
  function presentation(sender,id,visibleIds){
-  const visible=new Set(visibleIds);
+  const visible=visibleIds instanceof Set?visibleIds:new Set(visibleIds);
   if(!id)return {skip:false,remove:[]};
   if(visible.has(id))return {skip:true,remove:[]};
   if(sender!=='ai'||!/^reply_/.test(id))return {skip:false,remove:[]};

@@ -1,0 +1,12 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const html=fs.readFileSync(path.join(__dirname,'../../index.html'),'utf8');
+const begin=html.indexOf('    function showContentAccessNotice('),end=html.indexOf('    async function retryGeneratedReply(',begin);assert(begin>=0&&end>begin);
+const escapeStart=html.indexOf('    function escapeHtml('),escapeEnd=html.indexOf('    // =========================================================================',escapeStart);assert(escapeStart>=0&&escapeEnd>escapeStart);
+const buttons=new Map(),makeNode=()=>({classList:{add(){},remove(){}},setAttribute(){},querySelector(id){if(!buttons.has(id))buttons.set(id,makeNode());return buttons.get(id);}});
+let displayed;const document={getElementById:()=>null,createElement(){const node=makeNode();Object.defineProperty(node,'textContent',{set(v){this._text=String(v);},get(){return this._text||'';}});Object.defineProperty(node,'innerHTML',{set(v){this._html=v;},get(){return this._html??(this._text||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}});return node;}};
+const context={document,state:{savedRooms:{},messages:[],currentChar:{id:'fixture'}},rememberSystemNotice:()=>null,chatContainer:{appendChild(n){displayed=n;}},scrollToBottom(){}};
+vm.runInNewContext(html.slice(escapeStart,escapeEnd)+'\n'+html.slice(begin,end)+"\nshowContentAccessNotice({code:'ADULT_VERIFICATION_REQUIRED',message:'<img src=x onerror=alert(1)>'},null,{});",context);
+assert(displayed.innerHTML.includes('&lt;img src=x onerror=alert(1)&gt;'));assert(!displayed.innerHTML.includes('<img src=x onerror=alert(1)>'));
+assert.match(html,/\.chat-system-message\s*\{[^}]*font-size:\s*15px/);assert.match(html,/\.chat-system-action\s*\{[^}]*min-height:\s*44px/);assert.match(html,/\.chat-error-notice\s*\{[^}]*font-size:\s*15px/);
+console.log('PASS notice safety: escaped provider text, readable notices and retry target sizing');

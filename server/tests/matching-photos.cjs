@@ -20,6 +20,7 @@ async function request(route,body){const r=await fetch(base+route,{method:body==
   const group=catalog.filter(c=>c.gender===gender),a=group.find(c=>group.some(d=>c.id!==d.id&&photos.photoKey(c.avatar)===photos.photoKey(d.avatar))),b=group.find(c=>c.id!==a.id&&c.avatar===a.avatar);
   const room={charId:a.id,messages:[],firstMetAt:Date.now()};
   update({savedRooms:{[a.id]:room},metCharIds:[a.id,b.id],prevCharId:b.id});
+  sql.prepare('INSERT OR REPLACE INTO pending_matches VALUES(?,?,?)').run(userId,b.id,Date.now());assert.equal((await request('/account/state?compact=1')).recoverableMatchId,null,'photo conflict must not offer unavailable recovery');
   let before=snapshot();let r=await request('/match/request',{characterId:b.id,allowRepeat:true});assert.equal(r.status,409);assert.equal(r.error,'MATCH_PHOTO_IN_USE');assert.deepEqual(snapshot(),before,'Rejected direct match must not mutate state or debit hearts');
   r=await request('/match/recall-previous',{characterId:b.id});assert.equal(r.status,409);assert.deepEqual(snapshot(),before,'Rejected paid recall must not debit hearts');
   update({savedRooms:{[a.id]:{...room,roomLeft:true}},metCharIds:[a.id]});

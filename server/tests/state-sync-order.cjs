@@ -1,0 +1,24 @@
+'use strict';
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+const source=fs.readFileSync(path.join(__dirname,'../../apiClient.js'),'utf8');
+const storage=new Map([['seollem_auth_token','token']]);
+const window={location:{protocol:'https:',origin:'https://example.test',hostname:'example.test',pathname:'/',search:''},addEventListener(){},dispatchEvent(){}};
+const context={window,document:{cookie:'',referrer:'',visibilityState:'visible'},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},navigator:{},URL,URLSearchParams,crypto:require('node:crypto').webcrypto,fetch:async()=>({ok:true}),AbortSignal,CustomEvent:class{},setTimeout:()=>1,clearTimeout(){},console};
+vm.runInNewContext(source,context);const api=window.ApiClient;
+const payload=(text,gender)=>({savedRooms:{person:{messages:[{id:'one',sender:'user',text}]}},metCharIds:[],matchFilter:{gender},prevCharId:null});
+const tick=()=>new Promise(r=>setImmediate(r));
+(async()=>{
+ api.initGuest=async()=>({id:'test'});assert(await api.checkBackendHealth());
+ let rejectFirst;const sent=[];
+ api.request=async(route,method,body)=>{sent.push(body);if(sent.length===1)return new Promise((_,reject)=>{rejectFirst=reject;});return {deletedRoomIds:[]};};
+ api.saveState(payload('old','female'));const first=api.flushState().catch(()=>{});await tick();
+ api.saveState(payload('new','male'));const second=api.flushState();
+ rejectFirst(Error('temporary failure'));await first;await second;
+ assert.equal(sent.length,2);assert.equal(sent[1].savedRooms.person.messages[0].text,'new');assert.equal(sent[1].matchFilter.gender,'male');
+ await api.flushState();assert.equal(sent.length,2,'old failed snapshot must not be re-sent after newer success');
+ let rejectAgain;api.request=async(route,method,body)=>{sent.push(body);if(sent.length===3)return new Promise((_,reject)=>{rejectAgain=reject;});return {deletedRoomIds:[]};};
+ api.saveState(payload('retry-old','female'));const failing=api.flushState().catch(()=>{});await tick();
+ api.saveState(payload('retry-new','male'));const queued=api.flushState();rejectAgain(Error('offline'));await failing;await queued;
+ assert.equal(sent[3].savedRooms.person.messages[0].text,'retry-new');await api.flushState();assert.equal(sent.length,4);
+ console.log('PASS state sync: queued newer snapshot supersedes failed older save without stale re-send');
+})().catch(e=>{console.error(e);process.exitCode=1;});

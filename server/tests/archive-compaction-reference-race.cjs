@@ -1,0 +1,22 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'azit-compact-ref-'));
+Object.assign(process.env,{NODE_ENV:'test',DATABASE_FILE:path.join(dir,'legacy.json'),SQLITE_FILE:path.join(dir,'db.sqlite'),AZIT_ARCHIVE_KEY:crypto.randomBytes(32).toString('hex')});
+const db=require('../services/dbService'),storage=require('../services/objectStorage'),archive=require('../services/conversationArchive');
+const objects=new Map();storage.configured=()=>true;storage.putVerified=async(k,b)=>{objects.set(k,Buffer.from(b));return {sha256:storage.hash(b)}};
+let release,hold=false;storage.get=async k=>{const value=objects.get(k);if(!value)throw Error('missing');if(hold){hold=false;await new Promise(resolve=>release=resolve);}return Buffer.from(value)};
+(async()=>{try{
+ db.createUser({id:'synthetic'});
+ db.appendMessages('synthetic','room',Array.from({length:121},(_,i)=>({id:'m'+String(i).padStart(3,'0'),sender:'user',text:'synthetic '+i,createdAt:100+i})));
+ assert.equal(await archive.archiveBatch(),121);hold=true;const pending=archive.compactBatch(500,10*86400000);assert.equal(typeof release,'function');
+ db.sql.prepare("DELETE FROM archive_message_refs WHERE user_id='synthetic' AND message_id='m000'").run();release();assert.equal(await pending,0);
+ const row=db.sql.prepare("SELECT data FROM conversation_messages WHERE user_id='synthetic' AND message_id='m000'").get();assert.equal(JSON.parse(row.data).text,'synthetic 0','local original must survive when the verified reference disappeared');
+ assert.equal(await archive.archiveBatch(),1,'the original can be archived again');assert.equal(await archive.compactBatch(500,10*86400000),1,'stable reference allows normal compaction');
+ db.sql.prepare("UPDATE conversation_messages SET data=? WHERE user_id='synthetic' AND message_id='m000'").run(row.data);
+ const ref=db.sql.prepare("SELECT object_key FROM archive_message_refs WHERE user_id='synthetic' AND message_id='m000'").get(),originalHash=db.sql.prepare('SELECT sha256 FROM archive_objects WHERE object_key=?').get(ref.object_key).sha256;
+ release=null;hold=true;const hashRace=archive.compactBatch(500,10*86400000);assert.equal(typeof release,'function');
+ db.sql.prepare('UPDATE archive_objects SET sha256=? WHERE object_key=?').run('changed-catalog-hash',ref.object_key);release();assert.equal(await hashRace,0);
+ assert.equal(JSON.parse(db.sql.prepare("SELECT data FROM conversation_messages WHERE user_id='synthetic' AND message_id='m000'").get().data).text,'synthetic 0','local original survives catalog hash mutation');
+ db.sql.prepare('UPDATE archive_objects SET sha256=? WHERE object_key=?').run(originalHash,ref.object_key);
+ console.log('PASS compaction preserves local data if archive reference changes during verification');
+ }finally{db.sql.close();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1});

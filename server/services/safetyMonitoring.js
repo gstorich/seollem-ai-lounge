@@ -1,5 +1,8 @@
 const db=require('./dbService'),{verifiedAdult}=require('./contentAccess');
 const sql=db.sql,retention=30*86400000;
+// Process-local fault indicator, not a replacement for a durable incident log.
+const monitoringStartedAt=Date.now();let recordFailures=0,lastRecordFailureAt=null;
+function markRecordFailure(){recordFailures++;lastRecordFailureAt=Date.now();}
 sql.exec(`CREATE TABLE IF NOT EXISTS safety_events(id INTEGER PRIMARY KEY,user_id TEXT NOT NULL,character_id TEXT NOT NULL,request_id TEXT NOT NULL,kind TEXT NOT NULL,reason TEXT NOT NULL,age_group TEXT NOT NULL,created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS safety_events_time ON safety_events(created_at);`);
 // Additive migration preserves existing monitoring history.
@@ -21,7 +24,7 @@ function list(page=0,days=30){prune();const since=Date.now()-Math.min(30,days)*8
  const items=sql.prepare('SELECT * FROM safety_events WHERE created_at>=? ORDER BY id DESC LIMIT 30 OFFSET ?').all(since,page*30);
  const stages=sql.prepare('SELECT stage,kind,count(*) n FROM safety_events WHERE created_at>=? GROUP BY stage,kind').all(since);
  const characters=sql.prepare('SELECT character_id,count(*) n FROM safety_events WHERE created_at>=? GROUP BY character_id ORDER BY n DESC LIMIT 20').all(since);
- return {total,counts,items,stages,characters,retentionDays:30};
+ return {total,counts,items,stages,characters,retentionDays:30,recordingHealth:{startedAt:monitoringStartedAt,failures:recordFailures,lastFailureAt:lastRecordFailureAt,scope:'current_process'}};
 }
-const timer=setInterval(prune,3600000);timer.unref();
-module.exports={record,list,ageGroup};
+require('./retentionWorker').startRetention('safety-monitoring',prune);
+module.exports={record,list,ageGroup,markRecordFailure};

@@ -145,9 +145,15 @@ function createWallet(sql) {
   }
   function startWorker() {
     let stopped=false,timer;
-    function tick(){if(stopped)return;try{expireAll();}catch(e){console.error('[HEART EXPIRY] sweep failed:',e.message);}
-      const next=sql.prepare('SELECT min(expires_at) next FROM heart_grants WHERE remaining_units>0').get().next;
-      timer=setTimeout(tick,Math.max(1,Math.min(60000,next?next-Date.now():60000)));timer.unref();
+    function tick(){
+      if(stopped)return;
+      let delay=60000;
+      try{
+        expireAll();
+        const next=sql.prepare('SELECT min(expires_at) next FROM heart_grants WHERE remaining_units>0').get().next;
+        delay=Math.max(1,Math.min(60000,next?next-Date.now():60000));
+      }catch{console.error('[HEART EXPIRY] sweep or scheduling failed; retrying');}
+      timer=setTimeout(tick,delay);timer.unref();
     }
     tick();return ()=>{stopped=true;clearTimeout(timer);};
   }

@@ -51,14 +51,48 @@ node server/tests/acquisition.cjs
 node server/tests/llm-edge-cases.cjs
 host=haze-oci-a1
 incoming="/tmp/seollem-$release"
+# Estimate only files rsync would transfer; never follow symlinks or print
+# paths. Check before creating the remote upload directory.
+source_bytes="$(python3 - <<'PY'
+import os
+total = 0
+excluded = {'.git', 'node_modules', '.env', 'data'}
+for root, dirs, files in os.walk('.', followlinks=False):
+    dirs[:] = [d for d in dirs if d not in excluded]
+    for name in files:
+        if name not in excluded:
+            total += os.lstat(os.path.join(root, name)).st_size
+print(total)
+PY
+)"
+ssh "$host" python3 - "$source_bytes" < ops/oci/check-deploy-space.py
 ssh "$host" "test ! -e '$incoming' && mkdir -m 0755 '$incoming'"
 rsync -az --exclude=.git --exclude=node_modules --exclude=.env --exclude=data ./ "$host:$incoming/"
-ssh "$host" sudo bash -s -- "$incoming" "$release" <<'REMOTE'
+ssh "$host" sudo bash -s -- "$incoming" "$release" "$source_bytes" <<'REMOTE'
 set -euo pipefail
 incoming="$1"
 release="/opt/seollem-ai-lounge/releases/$2"
+python3 "$incoming/ops/oci/check-deploy-space.py" "$3"
 nginx -t
 test ! -e "$release"
+# Match the runtime selected for the app and its scheduled jobs when the
+# application-specific binary is installed. Leave the shared Node untouched.
+if ! node_environment="$(systemctl show seollem-backup.service -p Environment --value 2>/dev/null)"; then
+  if [ -e /etc/systemd/system/seollem-ai-lounge.service ]; then
+    echo 'Cannot verify the application backup runtime' >&2; exit 1
+  fi
+  node_environment=''
+fi
+app_node="$(printf '%s\n' "$node_environment" | tr ' ' '\n' | sed -n 's/^AZIT_NODE_BIN=//p')"
+if [ -z "$app_node" ] && [ -e /etc/systemd/system/seollem-ai-lounge.service ]; then
+  echo 'Application Node runtime is not configured' >&2; exit 1
+fi
+if [ -n "$app_node" ]; then
+  case "$app_node" in /opt/seollem-ai-lounge/runtimes/*/bin/node) ;; *) echo 'Unexpected application Node path' >&2; exit 1;; esac
+  [ -x "$app_node" ] || { echo 'Application Node is unavailable' >&2; exit 1; }
+  export PATH="$(dirname "$app_node"):$PATH"
+  export AZIT_NODE_BIN="$app_node"
+fi
 command -v node
 command -v certbot
 if ! id seollem >/dev/null 2>&1; then
@@ -77,6 +111,7 @@ PY
   chown root:seollem /etc/seollem-ai-lounge/app.env
   chmod 0640 /etc/seollem-ai-lounge/app.env
 fi
+python3 "$incoming/ops/oci/check-release-links.py" "$incoming"
 mv "$incoming" "$release"
 chown -R seollem:seollem "$release"
 runuser -u seollem -- sh -c 'cd "$1/server" && npm ci --omit=dev --cache /var/lib/seollem-ai-lounge/npm-cache' sh "$release"

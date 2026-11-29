@@ -1,0 +1,10 @@
+'use strict';
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const root=path.resolve(__dirname,'../..'),analytics=fs.readFileSync(path.join(root,'analytics.js'),'utf8'),ads=fs.readFileSync(path.join(root,'advertising.js'),'utf8');
+const tick=()=>new Promise(r=>setImmediate(r));
+async function visit(search,values){
+ const calls=[],handlers={};
+ const c={URL,URLSearchParams,crypto,AbortSignal,Event:class{},navigator:{doNotTrack:'0'},location:{pathname:'/',origin:'https://azitchat.com',hostname:'azitchat.com',search,hash:'',reload(){}},localStorage:{getItem:k=>['azit_ads_consent','azit_analytics_consent'].includes(k)?'granted':null},sessionStorage:{getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)},document:{cookie:'',referrer:'',addEventListener(){},getElementById:()=>null,querySelector:()=>null,createElement:()=>({}),head:{appendChild:()=>calls.push('tag')}},MutationObserver:class{observe(){}},setTimeout,clearTimeout,setInterval:()=>1,clearInterval(){},addEventListener:(n,fn)=>{handlers[n]=fn},fetch:async()=>{calls.push('config');return {json:async()=>({gaMeasurementId:'G-ABCDEF1234',advertising:{}})}},ApiClient:{user:{id:'synthetic'},isConnected:()=>true,request:async(route)=>{calls.push(route);return {events:[]}}}};c.window=c;
+ vm.runInNewContext(analytics,c);vm.runInNewContext(ads,c);await c.AzitAdvertising.track('page_view');for(let i=0;i<5;i++)await tick();return calls;
+}
+(async()=>{const storage=new Map();assert.deepEqual(await visit('?tester=1',storage),[]);assert.equal(storage.get('azit_test_tab'),'1');assert.deepEqual(await visit('',storage),[],'following page in same tab must not send');const fresh=await visit('',new Map());assert(fresh.includes('config'),'a fresh ordinary tab must still initialize');console.log('PASS test tab excludes analytics and ad events across navigation while a new tab stays ordinary');})().catch(e=>{console.error(e);process.exitCode=1});

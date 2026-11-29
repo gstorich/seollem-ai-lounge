@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict'),{DatabaseSync}=require('node:sqlite'),{createWallet}=require('../services/heartWallet');
+function scenario(failAt){
+ const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE users(id TEXT PRIMARY KEY,phone TEXT,data TEXT);CREATE TABLE ledger(id INTEGER PRIMARY KEY,user_id TEXT,delta INTEGER,reason TEXT,created_at INTEGER)');
+ let failed=false;const wrapped={exec:(...args)=>db.exec(...args),get isTransaction(){return db.isTransaction},prepare(q){if(!failed&&q.includes(failAt)){failed=true;throw Error('PRIVATE_DATABASE_ERROR')}return db.prepare(q)}};
+ const wallet=createWallet(wrapped);db.prepare('INSERT INTO users VALUES(?,?,?)').run('u',null,JSON.stringify({id:'u',hearts:0,createdAt:Date.now()}));wallet.create('u',100,Date.now());db.prepare('UPDATE heart_grants SET expires_at=? WHERE user_id=?').run(Date.now()-1,'u');const scheduled=[],realSet=global.setTimeout,realClear=global.clearTimeout,realErr=console.error,logs=[];
+ global.setTimeout=(fn,delay)=>{const t={fn,delay,unref(){}};scheduled.push(t);return t};global.clearTimeout=()=>{};console.error=(...args)=>logs.push(args.join(' '));
+ try{const stop=wallet.startWorker();assert(failed);assert.equal(scheduled[0].delay,60000,'database failure must wait before retry');assert(!logs.join('').includes('PRIVATE_DATABASE_ERROR'));scheduled.shift().fn();assert.equal(scheduled[0].delay,60000,'successful retry schedules next sweep');assert.equal(db.prepare('SELECT remaining_units n FROM heart_grants WHERE user_id=?').get('u').n,0);assert.equal(db.prepare("SELECT count(*) n FROM ledger WHERE user_id=? AND reason='heart_expired'").get('u').n,1,'expiry is recorded exactly once');stop();scheduled.shift().fn();assert.equal(scheduled.length,0,'stopped worker never schedules again');}
+ finally{global.setTimeout=realSet;global.clearTimeout=realClear;console.error=realErr;db.close()}
+}
+scenario('SELECT u.id FROM users');scenario('SELECT min(expires_at)');console.log('PASS heart expiry worker: sweep and scheduling failures retry safely and do not log raw errors');

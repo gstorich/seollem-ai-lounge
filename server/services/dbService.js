@@ -2,6 +2,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const config = require('../config');
+// Retain only public landing routes and referrer origin; URL queries can contain private data.
+const acquisitionPaths = new Set(['/', '/guide', '/about', '/brand', '/support', '/privacy', '/terms', '/refund', '/products', '/verification', '/billing', '/safety', '/policies']);
+function acquisitionReferrer(value) {
+  if (!value || typeof value !== 'string') return null;
+  try { const u = new URL(value); return ['http:', 'https:'].includes(u.protocol) ? u.origin + '/' : null; } catch { return null; }
+}
+function acquisitionLanding(value) {
+  if (!value || typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return null;
+  try { const u = new URL(value, 'https://azitchat.com'); return u.origin === 'https://azitchat.com' && acquisitionPaths.has(u.pathname) ? u.pathname : null; } catch { return null; }
+}
 const sqliteFile = config.sqliteFile;
 fs.mkdirSync(path.dirname(sqliteFile), { recursive: true, mode: 0o700 });
 const sql = new DatabaseSync(sqliteFile);
@@ -29,6 +39,7 @@ CREATE TABLE IF NOT EXISTS conversation_state(user_id TEXT NOT NULL,character_id
 CREATE TABLE IF NOT EXISTS conversation_memory_items(user_id TEXT NOT NULL,character_id TEXT NOT NULL,note_id TEXT NOT NULL,kind TEXT NOT NULL,data TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1,retired_source_id TEXT,created_at INTEGER NOT NULL,PRIMARY KEY(user_id,character_id,note_id));
 CREATE TABLE IF NOT EXISTS conversation_state_events(user_id TEXT NOT NULL,character_id TEXT NOT NULL,reply_id TEXT NOT NULL,data TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(user_id,character_id,reply_id));
 CREATE TABLE IF NOT EXISTS match_recommendations(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, character_id TEXT NOT NULL, mode TEXT NOT NULL, filter_applied TEXT, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS pending_matches(user_id TEXT PRIMARY KEY,character_id TEXT NOT NULL,created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS match_rec_time ON match_recommendations(created_at);
 CREATE INDEX IF NOT EXISTS conversation_message_lookup ON conversation_messages(user_id,message_id);
 CREATE INDEX IF NOT EXISTS chat_closed_replies ON chat_requests(user_id,json_extract(data,'$.replyId')) WHERE json_extract(data,'$.roomLeft')=1 AND json_extract(data,'$.success')=1;
@@ -90,7 +101,10 @@ function getUser(id) {
 }
 function deletedRoomIds(id){return sql.prepare('SELECT character_id FROM room_deletions WHERE user_id=? AND reopened_at<=deleted_at').all(resolveUserId(id)).map(r=>r.character_id);}
 function markRoomDeleted(id,characterId){
-  id=resolveUserId(id);const now=Date.now();
+  id=resolveUserId(id);const previous=sql.prepare('SELECT deleted_at,reopened_at FROM room_deletions WHERE user_id=? AND character_id=?').get(id,characterId);
+  // A delete and reopen may both happen within one millisecond. Give every
+  // deletion a distinct boundary so readers can detect the intervening change.
+  const now=Math.max(Date.now(),previous?Math.max(previous.deleted_at,previous.reopened_at)+1:0);
   sql.prepare('INSERT INTO room_deletions VALUES(?,?,?,0) ON CONFLICT(user_id,character_id) DO UPDATE SET deleted_at=excluded.deleted_at,reopened_at=0').run(id,characterId,now);
   sql.prepare('DELETE FROM conversation_memory_items WHERE user_id=? AND character_id=?').run(id,characterId);
   sql.prepare('DELETE FROM conversation_state_events WHERE user_id=? AND character_id=?').run(id,characterId);
@@ -110,6 +124,21 @@ function archiveRooms(user) {
 function putUser(user) {
   user.savedRooms={...user.savedRooms};
   for(const id of deletedRoomIds(user.id))delete user.savedRooms[id];
+  // Reopened rooms can be merged with an older guest/device snapshot. Keep
+  // only messages after the deletion boundary in the working history too.
+  const boundaries=new Map(sql.prepare('SELECT character_id,deleted_at FROM room_deletions WHERE user_id=?').all(user.id).map(row=>[row.character_id,row.deleted_at]));
+  for(const [characterId,room] of Object.entries(user.savedRooms)){
+    const deletedAt=boundaries.get(characterId);
+    if(deletedAt===undefined||!Array.isArray(room?.messages))continue;
+    const candidates=room.messages.filter(message=>message&&typeof message.id==='string'&&Number.isFinite(message.createdAt)&&message.createdAt>deletedAt);
+    const known=new Map();
+    for(let offset=0;offset<candidates.length;offset+=100){
+      const ids=candidates.slice(offset,offset+100).map(message=>message.id);
+      const rows=sql.prepare(`SELECT message_id,created_at FROM conversation_messages WHERE user_id=? AND character_id=? AND message_id IN (${ids.map(()=>'?').join(',')})`).all(user.id,characterId,...ids);
+      for(const row of rows)known.set(row.message_id,row.created_at);
+    }
+    user.savedRooms[characterId]={...room,messages:candidates.filter(message=>!known.has(message.id)||known.get(message.id)>deletedAt)};
+  }
   archiveRooms(user);
   for(const id of require('../../roomList').trimRooms(user.savedRooms))markRoomDeleted(user.id,id);
   user.savedRooms=Object.fromEntries(Object.entries(user.savedRooms||{}).map(([id,room])=>[id,{...room,messages:(room.messages||[]).slice(-120)}]));
@@ -267,6 +296,18 @@ module.exports = {
         wallet.create(user.id, 0, Date.now());
         bonusAwarded = true;
       } else if (user.id !== sessionId) {
+        // Never discard a guest message merely because its ID already exists
+        // in the member account with different stored content or timestamp.
+        // A hot/cold representation mismatch is ambiguous and must also be
+        // reviewed rather than assumed equivalent.
+        const conflict=sql.prepare(`SELECT 1 FROM conversation_messages source JOIN conversation_messages destination
+          ON destination.user_id=? AND destination.character_id=source.character_id AND destination.message_id=source.message_id
+          LEFT JOIN archive_message_refs source_ref ON source_ref.user_id=source.user_id AND source_ref.character_id=source.character_id AND source_ref.message_id=source.message_id
+          LEFT JOIN archive_message_refs dest_ref ON dest_ref.user_id=destination.user_id AND dest_ref.character_id=destination.character_id AND dest_ref.message_id=destination.message_id
+          WHERE source.user_id=? AND (source.created_at<>destination.created_at OR source.data<>destination.data OR
+            (json_extract(source.data,'$.archiveCold')=1 AND (source_ref.object_key IS NULL OR dest_ref.object_key IS NULL OR
+             source_ref.object_key<>dest_ref.object_key OR source_ref.entry_index<>dest_ref.entry_index))) LIMIT 1`).get(user.id,sessionId);
+        if(conflict)throw Object.assign(Error('ACCOUNT_MESSAGE_CONFLICT'),{code:'ACCOUNT_MESSAGE_CONFLICT'});
         user.savedRooms = mergeRooms(user.savedRooms, guest.savedRooms);
         if(guest.legalAcceptance?.acceptedAt>(user.legalAcceptance?.acceptedAt||0))user.legalAcceptance=guest.legalAcceptance;
         user.metCharIds = [...new Set([...(user.metCharIds || []), ...(guest.metCharIds || [])])];
@@ -275,6 +316,21 @@ module.exports = {
 
       }
       if (user.id !== sessionId) {
+        // A summary can contain facts from earlier messages without preserving
+        // their individual sources. It is safe to merge only from an account
+        // that has itself observed the latest deletion for that room.
+        const markers=sql.prepare('SELECT user_id,character_id,deleted_at FROM room_deletions WHERE user_id IN (?,?)').all(user.id,sessionId);
+        const rooms=new Map();
+        for(const marker of markers){if(!rooms.has(marker.character_id))rooms.set(marker.character_id,{});rooms.get(marker.character_id)[marker.user_id===user.id?'member':'guest']=marker.deleted_at;}
+        const clearNotes=sql.prepare('DELETE FROM conversation_memory_items WHERE user_id=? AND character_id=?');
+        const clearEvents=sql.prepare('DELETE FROM conversation_state_events WHERE user_id=? AND character_id=?');
+        const dropGuestState=sql.prepare('DELETE FROM conversation_state WHERE user_id=? AND character_id=?');
+        const resetMemberState=sql.prepare('UPDATE conversation_state SET data=NULL,last_reply_id=NULL,revision=revision+1,updated_at=? WHERE user_id=? AND character_id=?');
+        for(const [characterId,marks] of rooms){
+          const latest=Math.max(marks.member??-1,marks.guest??-1);
+          if((marks.member??-1)<latest){clearNotes.run(user.id,characterId);clearEvents.run(user.id,characterId);resetMemberState.run(latest,user.id,characterId);}
+          if((marks.guest??-1)<latest){clearNotes.run(sessionId,characterId);clearEvents.run(sessionId,characterId);dropGuestState.run(sessionId,characterId);}
+        }
         wallet.transfer(sessionId, user.id, bonusAwarded);
         sql.prepare('DELETE FROM users WHERE id=?').run(sessionId);
         sql.prepare('INSERT OR REPLACE INTO aliases VALUES(?,?)').run(sessionId, user.id);
@@ -295,13 +351,28 @@ module.exports = {
         sql.prepare('DELETE FROM conversation_memory_items WHERE user_id=?').run(sessionId);
         sql.prepare('INSERT OR IGNORE INTO conversation_state_events SELECT ?,character_id,reply_id,data,created_at FROM conversation_state_events WHERE user_id=?').run(user.id,sessionId);
         sql.prepare('DELETE FROM conversation_state_events WHERE user_id=?').run(sessionId);
+        require('./matchRecovery').transfer(sessionId,user);
         require('./aiReports').transfer(sessionId,user.id);
         require('./proactiveStore').transfer(sessionId,user.id);
         require('./wellbeingService').transfer(sessionId,user.id);
         require('./legalService');
         sql.prepare('UPDATE legal_acceptance_events SET user_id=? WHERE user_id=?').run(user.id,sessionId);
         sql.prepare('UPDATE ledger SET user_id=? WHERE user_id=?').run(user.id, sessionId);
+        // Identical replay receipts may exist on both sides of a merge. Drop
+        // only exact duplicates; differing receipts still abort the whole
+        // transaction rather than risking a replay or another heart charge.
+        sql.prepare(`DELETE FROM chat_requests AS source WHERE user_id=? AND EXISTS
+          (SELECT 1 FROM chat_requests destination WHERE destination.user_id=?
+           AND destination.request_id=source.request_id AND destination.data=source.data)`).run(sessionId,user.id);
         sql.prepare('UPDATE chat_requests SET user_id=? WHERE user_id=?').run(user.id, sessionId);
+        // Guest privacy requests and consented journey events must remain
+        // attached to the verified account after the guest row is removed.
+        // Some tables are initialized by optional route modules, so only move
+        // those that exist. A receipt key conflict aborts the entire merge.
+        for (const table of ['support_tickets','support_request_receipts','support_reply_receipts','journey_events','activity_events']) {
+          if(sql.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table))
+            sql.prepare(`UPDATE ${table} SET user_id=? WHERE user_id=?`).run(user.id,sessionId);
+        }
         sql.prepare('UPDATE device_profiles SET current_user_id=?, updated_at=? WHERE current_user_id=?').run(user.id, Date.now(), sessionId);
         sql.prepare('UPDATE site_visits SET user_id=? WHERE user_id=?').run(user.id, sessionId);
         sql.prepare(`INSERT INTO user_acquisitions(user_id,device_id,utm_source,utm_medium,utm_campaign,utm_content,utm_term,fbclid,gclid,referrer,landing_path,ip,user_agent,created_at)
@@ -353,7 +424,8 @@ module.exports = {
   saveConversationState(id,characterId,memory,replyId,expectedRevision) {
     id=resolveUserId(id);
     if(module.exports.getConversationState(id,characterId).revision!==expectedRevision)throw Error('CONVERSATION_CHANGED');
-    const now=Date.now();
+    const deleted=sql.prepare('SELECT deleted_at FROM room_deletions WHERE user_id=? AND character_id=?').get(id,characterId);
+    const now=Math.max(Date.now(),deleted?deleted.deleted_at+1:0);
     for(const [kind,notes]of Object.entries(memory.addedNotes||{}))for(const note of notes)
       sql.prepare('INSERT OR IGNORE INTO conversation_memory_items VALUES(?,?,?,?,?,1,NULL,?)').run(id,characterId,note.id,kind,JSON.stringify(note),now);
     for(const note of memory.retirements||[])sql.prepare('UPDATE conversation_memory_items SET active=0,retired_source_id=? WHERE user_id=? AND character_id=? AND note_id=?').run(note.sourceId,id,characterId,note.memoryId);
@@ -364,14 +436,29 @@ module.exports = {
       .run(id,characterId,JSON.stringify(saved),replyId,expectedRevision+1,now);
   },
   getConversationNotes(id,characterId) {
-    return sql.prepare('SELECT kind,data FROM conversation_memory_items WHERE user_id=? AND character_id=? AND active=1 ORDER BY created_at DESC LIMIT 1000').all(resolveUserId(id),characterId).map(row=>({...JSON.parse(row.data),kind:row.kind}));
+    const owner=resolveUserId(id);
+    return sql.prepare(`SELECT n.kind,n.data FROM conversation_memory_items n LEFT JOIN room_deletions d ON d.user_id=n.user_id AND d.character_id=n.character_id
+      WHERE n.user_id=? AND n.character_id=? AND n.active=1 AND (d.deleted_at IS NULL OR (n.created_at>d.deleted_at AND EXISTS(
+        SELECT 1 FROM conversation_messages m WHERE m.user_id=n.user_id AND m.character_id=n.character_id AND m.message_id=json_extract(n.data,'$.sourceId') AND m.created_at>d.deleted_at
+      ))) ORDER BY n.created_at DESC LIMIT 1000`).all(owner,characterId).map(row=>({...JSON.parse(row.data),kind:row.kind}));
   },
   async getConversationSources(id,characterId,sourceIds) {
-    const rows=[...new Set(sourceIds)].slice(0,100).map(sourceId=>sql.prepare('SELECT * FROM conversation_messages WHERE user_id=? AND character_id=? AND message_id=?').get(resolveUserId(id),characterId,sourceId)).filter(Boolean);
-    return (await require('./conversationArchive').hydrateRows(rows)).sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
+    const owner=resolveUserId(id);
+    const boundary=()=>sql.prepare('SELECT deleted_at FROM room_deletions WHERE user_id=? AND character_id=?').get(owner,characterId)?.deleted_at??-1;
+    const deletedAt=boundary();
+    const find=sql.prepare(`SELECT * FROM conversation_messages WHERE user_id=? AND character_id=? AND message_id=?
+      AND created_at>COALESCE((SELECT deleted_at FROM room_deletions WHERE user_id=? AND character_id=?),-1)`);
+    const rows=[...new Set(sourceIds)].slice(0,100).map(sourceId=>find.get(owner,characterId,sourceId,owner,characterId)).filter(Boolean);
+    const hydrated=await require('./conversationArchive').hydrateRows(rows);
+    if(resolveUserId(id)!==owner||boundary()!==deletedAt)throw Error('CONVERSATION_CHANGED');
+    return hydrated.sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
   },
   getConversationStateHistory(id,characterId) {
-    return sql.prepare('SELECT reply_id,data,created_at FROM conversation_state_events WHERE user_id=? AND character_id=? ORDER BY created_at DESC LIMIT 200').all(resolveUserId(id),characterId).map(row=>({replyId:row.reply_id,...JSON.parse(row.data),createdAt:new Date(row.created_at).toISOString()}));
+    const owner=resolveUserId(id);
+    return sql.prepare(`SELECT e.reply_id,e.data,e.created_at FROM conversation_state_events e LEFT JOIN room_deletions d ON d.user_id=e.user_id AND d.character_id=e.character_id
+      WHERE e.user_id=? AND e.character_id=? AND (d.deleted_at IS NULL OR (e.created_at>d.deleted_at AND EXISTS(
+        SELECT 1 FROM conversation_messages m WHERE m.user_id=e.user_id AND m.character_id=e.character_id AND m.message_id=e.reply_id AND m.created_at>d.deleted_at
+      ))) ORDER BY e.created_at DESC LIMIT 200`).all(owner,characterId).map(row=>({replyId:row.reply_id,...JSON.parse(row.data),createdAt:new Date(row.created_at).toISOString()}));
   },
   resetConversationState(id,characterId) {
     require('./proactiveStore').cancelRoom(resolveUserId(id),characterId);
@@ -397,7 +484,11 @@ module.exports = {
       return 'ok';
     });
   },
-  markOtp(id, status, providerId = '') { sql.prepare('UPDATE otp_challenges SET status=?, provider_id=? WHERE id=?').run(status, String(providerId), id); },
+  markOtp(id, status, providerId = '') {
+    if(!['sent','failed'].includes(status))throw Error('INVALID_OTP_STATUS');
+    // A late provider response must not revive a superseded/consumed request.
+    return sql.prepare("UPDATE otp_challenges SET status=?, provider_id=? WHERE id=? AND status='pending' AND expires_at>?").run(status, String(providerId), id, Date.now()).changes === 1;
+  },
   verifyOtp(id, phone, sessionId, digest) {
     // Consume the challenge and bind the account in a single transaction.
     sql.exec('BEGIN IMMEDIATE');
@@ -459,7 +550,8 @@ module.exports = {
       const totalRow = sql.prepare(`
         SELECT count(*) as total,
                sum(mode = 'popular_exploitation') as popular,
-               sum(mode = 'cold_exploration') as cold
+               sum(mode = 'cold_exploration') as cold,
+               sum(mode = 'random') as random
         FROM match_recommendations
         WHERE created_at >= ?
       `).get(since);
@@ -480,6 +572,7 @@ module.exports = {
         total,
         popular,
         cold,
+        random: Number(totalRow?.random) || 0,
         popularRatio: total > 0 ? Math.round((popular / total) * 1000) / 10 : 70.0,
         coldRatio: total > 0 ? Math.round((cold / total) * 1000) / 10 : 30.0,
         recentRecommendations: recs
@@ -492,42 +585,10 @@ module.exports = {
     if (!deviceId || typeof deviceId !== 'string') return null;
     return sql.prepare('SELECT * FROM device_profiles WHERE device_id=?').get(deviceId) || null;
   },
-  findExistingGuestByDeviceOrIp(deviceId, ip, userAgent) {
-    if (deviceId) {
-      const profile = sql.prepare('SELECT current_user_id FROM device_profiles WHERE device_id=?').get(deviceId);
-      if (profile) {
-        const u = getUser(profile.current_user_id);
-        if (u && !u.phone) return u;
-      }
-    }
-    // 로컬 루프백 테스트가 아닌 실제 외부 IP인 경우 동일 IP+UA로 최근 24시간 내 기존 게스트 조회
-    if (ip && typeof ip === 'string' && ip !== '127.0.0.1' && ip !== '::1') {
-      const oneDayAgo = Date.now() - 24 * 60 * 60 * 1000;
-      const row = sql.prepare(`
-        SELECT current_user_id FROM device_profiles
-        WHERE ip=? AND (user_agent=? OR user_agent IS NULL) AND created_at > ?
-        ORDER BY created_at DESC LIMIT 1
-      `).get(ip, userAgent || '', oneDayAgo);
-      if (row) {
-        const u = getUser(row.current_user_id);
-        if (u && !u.phone) return u;
-      }
-    }
-    return null;
-  },
   hasWelcomeGrantedForIpOrDevice(deviceId, ip, userAgent) {
     if (deviceId) {
       const dev = sql.prepare('SELECT welcome_granted FROM device_profiles WHERE device_id=?').get(deviceId);
       if (dev && dev.welcome_granted) return true;
-    }
-    if (ip && typeof ip === 'string' && ip !== '127.0.0.1' && ip !== '::1') {
-      const oneDayAgo = Date.now() - 24 * 60 * 60 * 1000;
-      const ipMatch = sql.prepare(`
-        SELECT welcome_granted FROM device_profiles
-        WHERE ip=? AND welcome_granted=1 AND created_at > ?
-        LIMIT 1
-      `).get(ip, oneDayAgo);
-      if (ipMatch) return true;
     }
     return false;
   },
@@ -558,10 +619,10 @@ module.exports = {
     const campaign = acq.campaign || acq.utm_campaign ? String(acq.campaign || acq.utm_campaign).trim().slice(0, 150) : null;
     const content = acq.content || acq.utm_content ? String(acq.content || acq.utm_content).trim().slice(0, 150) : null;
     const term = acq.term || acq.utm_term ? String(acq.term || acq.utm_term).trim().slice(0, 150) : null;
-    const fbclid = acq.fbclid ? String(acq.fbclid).trim().slice(0, 200) : null;
-    const gclid = acq.gclid ? String(acq.gclid).trim().slice(0, 200) : null;
-    const referrer = acq.referrer ? String(acq.referrer).trim().slice(0, 500) : null;
-    const landingPath = acq.landingPath || acq.landing_path ? String(acq.landingPath || acq.landing_path).trim().slice(0, 500) : null;
+    // Click identifiers belong only to the separately consented ad context.
+    const fbclid = null, gclid = null;
+    const referrer = acquisitionReferrer(acq.referrer);
+    const landingPath = acquisitionLanding(acq.landingPath || acq.landing_path);
     const deviceId = extra.deviceId || acq.deviceId || null;
     const ip = extra.ip || null;
     const userAgent = extra.userAgent || null;
@@ -584,7 +645,7 @@ module.exports = {
 
     const user = getUser(userId);
     if (user) {
-      const acqData = { source, medium, campaign, content, term, fbclid, gclid, referrer, landingPath, createdAt: now };
+      const acqData = { source, medium, campaign, content, term, fbclid:user.acquisition?.fbclid||null, gclid:user.acquisition?.gclid||null, referrer, landingPath, createdAt: now };
       putUser({ ...user, acquisition: acqData });
     }
     return { userId, source, medium, campaign, content, term, referrer, landingPath, createdAt: now };
@@ -601,10 +662,10 @@ module.exports = {
     const campaign = acq.campaign || acq.utm_campaign ? String(acq.campaign || acq.utm_campaign).trim().slice(0, 150) : null;
     const content = acq.content || acq.utm_content ? String(acq.content || acq.utm_content).trim().slice(0, 150) : null;
     const term = acq.term || acq.utm_term ? String(acq.term || acq.utm_term).trim().slice(0, 150) : null;
-    const fbclid = acq.fbclid ? String(acq.fbclid).trim().slice(0, 200) : null;
-    const gclid = acq.gclid ? String(acq.gclid).trim().slice(0, 200) : null;
-    const referrer = acq.referrer ? String(acq.referrer).trim().slice(0, 500) : null;
-    const landingPath = acq.landingPath || acq.landing_path ? String(acq.landingPath || acq.landing_path).trim().slice(0, 500) : null;
+    // Click identifiers belong only to the separately consented ad context.
+    const fbclid = null, gclid = null;
+    const referrer = acquisitionReferrer(acq.referrer);
+    const landingPath = acquisitionLanding(acq.landingPath || acq.landing_path);
     const deviceId = extra.deviceId || acq.deviceId || null;
     const ip = extra.ip || null;
     const userAgent = extra.userAgent || null;

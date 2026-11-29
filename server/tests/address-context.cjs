@@ -8,6 +8,11 @@ assert.equal(build(male,[user('말 놓자'),user('고마워요 선물 보냈어�
 assert.equal(build(male,[user('반말 하지 마세요')]).speechRegister,'polite');
 assert.equal(build(male,[user('존댓말로 말해주세요')]).speechRegister,'polite');
 assert.equal(build(male,[user('존댓말로 부탁드려요')]).speechRegister,'polite');
+assert.equal(build(male,[user('라면 좋아해요 존댓말로 해주세요')]).speechRegister,'polite');
+assert.equal(build(male,[user('"라면" 좋아해요 존댓말로 해주세요')]).speechRegister,'polite');
+assert.equal(build(male,[user('라면 먹고 말 놓자')]).speechRegister,'casual');
+assert.equal(build(male,[user('"말 놓자"라는 표현은 별로예요')]).speechRegister,null);
+assert.equal(build(male,[user('만약 존댓말로 해달라면 어떻게 할 거예요?')]).speechRegister,null);
 assert.equal(build(male,[user('반말 그만')]).speechRegister,'polite');
 assert.equal(build(male,[user('반말로 말해줘')]).speechRegister,'casual');
 assert.equal(build(male,[user('만약 우리 말 놓자고 하면?')]).speechRegister,null);
@@ -44,3 +49,6 @@ assert.equal(build(male,[{sender:'ai',text:'오늘도 고생하셨어요ㅎㅎ'}
 assert.equal(build(male,[{sender:'ai',text:'알겠어'},user('존댓말로 해주세요')]).speechRegister,'polite','An explicit new request overrides the previous AI register');
 assert.equal(build(male,[{sender:'ai',id:'reply_chat',text:'야근 끝났어ㅋㅋ'},{sender:'ai',id:'reply_gift_old',text:'정말 고마워요'}]).speechRegister,'casual','An old gift reaction cannot override the established normal conversation register');
 console.log('PASS: unknown age/gender use neutral address, persona and AI claims ignored, explicit self-disclosure/preference respected, correction/revocation, quotes/hypotheticals excluded and older room context retained');
+assert.equal(build(male,[{sender:'ai',text:'이 시간에 점심은 든든히 챙기셨어요? 저는 일 마치고 차 한잔하는 중입니다'},user('반급습니다 주말인데 일을 하세요?')]).speechRegister,'polite','Formal greeting must not be read as casual');
+for(const text of ['반갑습니다','저는 슬기입니다','지금 집에 갑니다','그건 아닙니다']) assert.equal(build(male,[{sender:'ai',text},user('주말인데 일하세요?')]).speechRegister,'polite',text);
+assert.equal(build(male,[{sender:'ai',text:'그건 아니다'},user('그래?')]).speechRegister,'casual','Casual 아니다 is not a formal ending');

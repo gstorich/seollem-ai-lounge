@@ -1,0 +1,42 @@
+#viewChatList.is-first-visit #homeCreditFooter{display:none!important}
+#viewChatList.is-first-visit .returning-home,#viewChatList.is-first-visit #listAuthNoticeBox,#viewChatList.is-first-visit #chatRoomsListContainer,#viewChatList.is-first-visit #roomListPagination,#viewChatList.is-first-visit #listMatchAvailability,#viewChatList.is-first-visit #roomListControls,#viewChatList.is-first-visit #roomListHeading,#viewChatList.is-first-visit #notificationPromptBannerList{display:none!important}
+.welcome-home[hidden]{display:none!important}.welcome-home{container-type:inline-size;color:#fbf7f2}.welcome-home h2{font-size:26px;line-height:1.35;letter-spacing:-.04em;margin:10px 0}.welcome-home p{color:#d5c8b7;font-size:15px;line-height:1.65;margin:8px 0}.welcome-eyebrow{font-size:12px;letter-spacing:.12em;color:#e5a93c}.welcome-tabs{display:flex;gap:8px;margin:24px 0 16px}.welcome-tabs button,.welcome-more{min-height:44px;padding:10px 18px;border:1px solid #78624c;border-radius:24px;background:transparent;color:#e7d9c7;font:inherit;cursor:pointer}.welcome-tabs button[aria-pressed=true]{background:#f5e3c8;color:#30241b;border-color:#f5e3c8}.welcome-cards{display:grid;gap:12px}.welcome-card{display:grid;grid-template-columns:76px 1fr;gap:14px;align-items:center;padding:16px;border:1px solid #57493a;border-radius:20px;background:#362f29}.welcome-card img{width:76px;height:92px;object-fit:cover;border-radius:14px}.welcome-card h3{font-size:18px;margin:0 0 4px}.welcome-card p{font-size:13px;margin:2px 0}.welcome-card button{grid-column:1/-1;min-height:46px;border:0;border-radius:12px;background:#d39a37;color:#20180f;font-size:16px;font-weight:700;cursor:pointer}.welcome-card button:disabled{opacity:.65}.welcome-more{display:block;margin:18px auto}.welcome-home .welcome-note{font-size:12px;color:#c7b6a0}.welcome-home [role=status]{min-height:22px;color:#f0be64}.welcome-home button:focus-visible{outline:3px solid #fff0cc;outline-offset:3px}@container(min-width:700px){.welcome-cards{grid-template-columns:repeat(3,minmax(0,1fr))}.welcome-card{display:flex;flex-direction:column;text-align:left;align-items:stretch}.welcome-card img{width:100%;height:180px}.welcome-card button{margin-top:auto}}
+
+/* Larger first-visit controls and copy for comfortable reading. */
+.welcome-home p { font-size: 17px; line-height: 1.65; }
+.welcome-card h3 { font-size: 20px; }
+.welcome-card p { font-size: 16px; line-height: 1.6; }
+.welcome-card button, .welcome-tabs button, .welcome-more { min-height: 50px; font-size: 17px; }
+.welcome-home .welcome-note { font-size: 15px; line-height: 1.6; }
+
+/* Persistent startup recovery for network or account-loading errors. */
+.startup-error[hidden]{display:none!important}
+.startup-error{padding:22px 20px;border:1px solid #78624c;border-radius:18px;background:#362f29;color:#fbf7f2}
+.startup-error h2{font-size:21px;font-weight:700;line-height:1.4;margin:0 0 10px}
+.startup-error p{font-size:17px;line-height:1.6;color:#e7d9c7;margin:0 0 18px}
+.startup-error button{min-height:50px;width:100%;border:0;border-radius:12px;background:#d39a37;color:#20180f;font-size:17px;font-weight:700;cursor:pointer}
+.startup-error button:focus-visible{outline:3px solid #fff0cc;outline-offset:3px}
+
+.recover-match{padding:18px;border:1px solid #78624c;border-radius:18px;background:#362f29;color:#fbf7f2}.recover-match p{font-size:16px;line-height:1.6;margin:0 0 12px}.recover-match button{width:100%;min-height:50px;border:0;border-radius:12px;background:#d39a37;color:#20180f;font-size:17px;font-weight:700;cursor:pointer}.recover-match button:focus-visible{outline:3px solid #fff0cc;outline-offset:3px}.recover-match [role=status]{color:#f0be64;margin:8px 0 0}.recover-match [role=status]:empty{display:none}
+
+.room-card-open{display:flex;flex:1;min-width:0;align-items:center;gap:14px;text-align:left;border:0;background:transparent;color:inherit;padding:0;cursor:pointer}.room-card-open:focus-visible,.room-card-delete:focus-visible{outline:3px solid #fff0cc;outline-offset:3px}.room-card-delete{min-width:44px;min-height:44px}
+.welcome-start{display:block;width:100%;min-height:56px;margin:20px 0;border:0;border-radius:14px;background:#d39a37;color:#20180f;font-size:19px;font-weight:700;cursor:pointer}.welcome-start:disabled{opacity:.6}
+.welcome-home h2,.welcome-home p{word-break:keep-all;overflow-wrap:break-word}
+
+@media(max-height:700px){.legal-dialog .legal-decorative-icon{display:none}}
+
+/* At large text zoom, stack the choices before their labels wrap by syllable. */
+@container (max-width: 220px) {
+ .welcome-tabs { display:grid; grid-template-columns:minmax(0,1fr); }
+ .welcome-tabs button { width:100%; }
+}
+
+/* 첫 화면은 시작 버튼과 브랜드 마크에 집중합니다. */
+#viewChatList.is-first-visit > .chat-scroll{display:flex;flex-direction:column;min-height:0}
+#viewChatList.is-first-visit .welcome-home:not([hidden]){flex:1;min-height:260px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:28px 4px 18px}
+.welcome-mark{display:block;width:88px;height:88px;object-fit:contain;border-radius:22px;margin-bottom:14px}
+.welcome-home .welcome-start{max-width:380px;margin:12px 0}
+.welcome-home .welcome-match-status:empty{display:none}
+.welcome-home .welcome-note{margin:8px 0;color:#c7b6a0}
+#viewChatList.is-first-visit #serviceFooter{margin-top:auto;padding-top:16px}
+@media(max-height:600px){#viewChatList.is-first-visit .welcome-home:not([hidden]){min-height:200px;padding:14px 4px}.welcome-mark{width:64px;height:64px;margin-bottom:8px}}

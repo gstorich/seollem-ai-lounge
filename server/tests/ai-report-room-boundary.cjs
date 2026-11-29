@@ -1,0 +1,21 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'azit-report-boundary-'));
+Object.assign(process.env,{NODE_ENV:'test',SQLITE_FILE:path.join(dir,'db.sqlite'),DATABASE_FILE:path.join(dir,'legacy.json')});
+const db=require('../services/dbService'),reports=require('../services/aiReports'),archive=require('../services/conversationArchive');
+(async()=>{try{
+ const user='fixture',room='chaewon';db.createUser({id:user});
+ db.appendMessages(user,room,[{id:'old_user',sender:'user',text:'old conversation',createdAt:1},{id:'old_ai',sender:'ai',text:'old answer',createdAt:2}]);
+ db.deleteRoom(user,room);const deletedAt=db.sql.prepare('SELECT deleted_at FROM room_deletions WHERE user_id=? AND character_id=?').get(user,room).deleted_at;db.reopenRoom(user,room);
+ db.appendMessages(user,room,[{id:'new_user',sender:'user',text:'new conversation',createdAt:deletedAt+1},{id:'new_ai',sender:'ai',text:'new answer',createdAt:deletedAt+2}]);
+ const input={characterId:room,category:'quality'};
+ await assert.rejects(reports.create(user,{...input,messageId:'old_ai'}),e=>e.status===404);
+ const created=await reports.create(user,{...input,messageId:'new_ai'}),messages=reports.ownDetail(created.report.id,user).messages;
+ assert.deepEqual(messages.map(m=>m.id),['new_user','new_ai'],'deleted history must not enter report evidence');
+ const raceRoom='race_room';db.appendMessages(user,raceRoom,[{id:'race_ai',sender:'ai',text:'response',createdAt:Date.now()}]);
+ const original=archive.hydrateRows;let release,started;const begun=new Promise(r=>started=r);archive.hydrateRows=async rows=>{const hydrated=await original(rows);started();await new Promise(r=>release=r);return hydrated;};
+ const pending=reports.create(user,{characterId:raceRoom,messageId:'race_ai',category:'quality'});await begun;db.deleteRoom(user,raceRoom);release();
+ await assert.rejects(pending,e=>e.status===409);archive.hydrateRows=original;
+ assert.equal(db.sql.prepare('SELECT count(*) n FROM ai_content_reports WHERE character_id=?').get(raceRoom).n,0,'deleting during archive read must not save a report snapshot');
+ console.log('PASS report room boundary: deleted history excluded, old answers rejected, deletion race aborts snapshot');
+}finally{db.sql.close();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1});

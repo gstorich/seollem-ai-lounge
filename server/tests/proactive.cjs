@@ -48,6 +48,8 @@ llm.generateReply=async(character,history,{conversation})=>{
  const concurrent=room('concurrent');require('../services/generationLock').add('concurrent');assert(!await service.processJob(concurrent));require('../services/generationLock').clear();
  const success=llm.generateReply;
  const failed=room('failed');llm.generateReply=async()=>{throw Error('synthetic provider failure');};assert(!await service.processJob(failed));assert.equal(db.getUser('failed').savedRooms[charId].messages.length,20);assert.equal(db.getConversationState('failed',charId).revision,0);assert.equal((await store.inbox('failed')).length,0);
+ const monitor=require('../services/safetyMonitoring'),originalRecord=monitor.record,beforeFailures=monitor.list().recordingHealth.failures,monitorFail=room('monitor-fail');
+ try{monitor.record=()=>{throw Error('synthetic monitoring outage')};assert.equal(await service.processJob(monitorFail),false);assert.equal(db.sql.prepare('SELECT status FROM proactive_jobs WHERE user_id=?').get('monitor-fail').status,'pending');assert.equal(monitor.list().recordingHealth.failures,beforeFailures+1);}finally{monitor.record=originalRecord;}
  llm.generateReply=success;
  const changed=room('changed');llm.generateReply=async(...args)=>{const value=await success(...args);store.setEnabled('changed',false);return value;};assert(!await service.processJob(changed));assert.equal(db.getUser('changed').savedRooms[charId].messages.length,20);
  llm.generateReply=success;

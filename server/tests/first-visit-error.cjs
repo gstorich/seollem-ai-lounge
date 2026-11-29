@@ -1,0 +1,7 @@
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const source=fs.readFileSync(require('node:path').join(__dirname,'../../firstVisit.js'),'utf8');
+class El{constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.attrs={};this.classList={toggle(){}};this.textContent=''}append(...xs){this.children.push(...xs)}replaceChildren(){this.children=[]}setAttribute(k,v){this.attrs[k]=v}querySelectorAll(q){const out=[];const walk=n=>{if(q==='button'&&n.tag==='button')out.push(n);n.children.forEach(walk)};walk(this);return out}querySelector(){return null}}
+const host=new El('main'),list=new El('main'),document={createElement:t=>new El(t),getElementById:id=>id==='firstVisitHome'?host:list};const context={document,window:{},Set};vm.runInNewContext(source,context);
+(async()=>{context.window.AzitWelcome.render({savedRooms:{},hearts:50,characters:[{id:'a',name:'소영',age:40,job:'직장인',avatar:'/avatars/a.png',gender:'female'}],onStart:async gender=>{assert.equal(gender,'female');return {status:'error',message:'다시 시도해주세요'}}});
+ const find=(node,predicate)=>predicate(node)?node:node.children.map(child=>find(child,predicate)).find(Boolean);
+ const button=find(host,n=>n.tag==='button'&&n.textContent.includes('새로운 상대 만나기'));await button.onclick();const status=find(host,n=>n.attrs.role==='status');assert.equal(status.textContent,'다시 시도해주세요');assert.equal(button.disabled,false);console.log('PASS first-visit: random match error stays visible and retryable');})().catch(e=>{console.error(e);process.exitCode=1});

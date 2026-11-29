@@ -1,0 +1,18 @@
+// Isolated reviewer access: never issues customer sessions or touches the payment API.
+const express = require('express');
+const crypto = require('node:crypto');
+const jwt = require('jsonwebtoken');
+const { rateLimit } = require('express-rate-limit');
+const products = require('../../products.json');
+const router = express.Router();
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const cookieName = '__Host-azit_payment_review';
+const limit = rateLimit({windowMs: 15*60*1000, limit: 8, standardHeaders: true, legacyHeaders: false});
+router.use((req,res,next)=>{res.set({'Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow, noarchive','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}); next();});
+const shell = body => `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>아지트챗 결제 심사</title><style>body{font:18px system-ui;max-width:640px;margin:30px auto;padding:0 20px;line-height:1.6}input,button{font:inherit;padding:12px;margin:5px 0}label{display:block}article{border:1px solid #aaa;border-radius:12px;padding:14px;margin:12px 0}</style>${body}</html>`;
+function active(){return /^[a-f0-9]{64}$/.test(process.env.PAYMENT_REVIEW_PASSWORD_SHA256||'') && (process.env.PAYMENT_REVIEW_SECRET||'').length>=32 && Number(process.env.PAYMENT_REVIEW_EXPIRES_AT)>Date.now();}
+function auth(req){if(!active())return false;const c=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='));try{jwt.verify(c?.slice(cookieName.length+1)||'',process.env.PAYMENT_REVIEW_SECRET,{algorithms:['HS256'],audience:'payment-review',issuer:'azit-review'});return true}catch{return false}}
+function page(req,res){if(!active())return res.sendStatus(404);if(!auth(req))return res.type('html').send(shell('<h1>결제 심사 로그인</h1><p>카카오페이 심사용 접근입니다.</p><form method="post" action="/payment-review/login"><label>아이디 <input name="username" autocomplete="username" required></label><label>비밀번호 <input name="password" type="password" autocomplete="current-password" required></label><button>로그인</button></form>'));res.type('html').send(shell('<h1>아지트챗 상품 심사</h1><p>심사용 화면입니다. 본인인증과 실결제는 수행되지 않습니다. 카드 결제창은 PG 연동 후 확인할 수 있습니다.</p>'+products.map(p=>`<article><strong>${esc(p.name)}</strong><p>${Number(p.hearts).toLocaleString('ko-KR')}하트 · ${Number(p.price).toLocaleString('ko-KR')}원</p><p>결제 승인 후 지급 · 이용기간 1년</p></article>`).join('')+'<p>일반 PG 결제창: 준비 중</p>'))}
+router.get('/',page);
+router.post('/login',limit,(req,res)=>{if(!active())return res.sendStatus(404);const username=typeof req.body.username==='string'?req.body.username:'';const password=typeof req.body.password==='string'?req.body.password:'';const digest=crypto.createHash('sha256').update(password).digest();const expected=Buffer.from(process.env.PAYMENT_REVIEW_PASSWORD_SHA256,'hex');if(username!==process.env.PAYMENT_REVIEW_USERNAME || !crypto.timingSafeEqual(digest,expected))return res.status(401).type('html').send(shell('<p>로그인 정보를 확인해 주세요.</p><a href="/payment-review/">다시 시도</a>'));const seconds=Math.min(3600,Math.floor((Number(process.env.PAYMENT_REVIEW_EXPIRES_AT)-Date.now())/1000));if(seconds<1)return res.sendStatus(404);const token=jwt.sign({scope:'payment-review'},process.env.PAYMENT_REVIEW_SECRET,{algorithm:'HS256',audience:'payment-review',issuer:'azit-review',expiresIn:seconds});res.cookie(cookieName,token,{httpOnly:true,secure:true,sameSite:'strict',path:'/',maxAge:seconds*1000});res.redirect(303,'/payment-review/');});
+module.exports=router;

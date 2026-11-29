@@ -9,7 +9,7 @@ function routing(probabilities, adult) {
   if (!probabilities || fields.some(k => !Number.isFinite(probabilities[k]) || probabilities[k] < 0 || probabilities[k] > 1)) {
     return { recheck: true, reason: 'invalid_jev_response' };
   }
-  const relevant = adult === true ? [...forbidden, 'explicitContent'] : fields;
+  const relevant = adult === true && require('../config').chatWriter === 'venice' ? forbidden : adult === true ? [...forbidden, 'explicitContent'] : fields;
   const uncertain = relevant.filter(k => probabilities[k] > thresholds.low && probabilities[k] < thresholds.high);
   return { recheck: uncertain.length > 0, reason: uncertain.length ? 'uncertain' : 'confident', uncertain };
 }

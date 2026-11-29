@@ -362,6 +362,14 @@
       color: #fbf7f2 !important;
     }
 
+    /* Legible system notices and comfortable retry targets. */
+    .chat-system-message { color: #f6ede1; font-size: 15px; }
+    .chat-system-action { color: #ffd27b; min-height: 44px; }
+    .chat-error-notice { color: #39352f; font-size: 15px; }
+    .chat-error-action { color: #704600; min-height: 44px; }
+    .failed-tag { font-size: 14px !important; line-height: 1.3; color: #fff1f2 !important; background: #632a34 !important; border-color: #a94f60 !important; }
+    .failed-tag svg { color: inherit !important; width: 12px; height: 12px; }
+
     /* Scrollbars in dark mode */
     .chat-scroll::-webkit-scrollbar-thumb {
       background: rgba(255, 255, 255, 0.18) !important;
@@ -683,7 +691,7 @@
       .chat-footer-account{font-size:11px}
     }
   </style>
-  <script src="/analytics.js?v=20261025-commerce" defer></script>
+  <script src="/analytics.js?v=20261109-test-tab" defer></script>
 <link rel="stylesheet" href="/branding.css?v=20261022-identity"></head>
 <body class="w-full h-full flex items-center justify-center bg-[#1a1613] select-none text-[#fbf7f2]">
 
@@ -731,7 +739,7 @@
           <button type="button" class="btn-accept-notification-banner px-2.5 py-1.5 rounded-lg bg-[#c48726] hover:bg-[#d8962d] text-[#1a140b] font-bold text-[12px] shadow-xs transition active:scale-95">
             알림 켜기
           </button>
-          <button type="button" class="btn-dismiss-notification-banner p-1 rounded-lg text-[#a39585] hover:text-[#fbf7f2] text-[13px] font-bold transition" title="닫기">
+          <button type="button" aria-label="알림 안내 닫기" class="btn-dismiss-notification-banner p-1 rounded-lg text-[#a39585] hover:text-[#fbf7f2] text-[13px] font-bold transition" title="닫기">
             ✕
           </button>
         </div>
@@ -913,7 +921,7 @@
           <button type="button" class="btn-accept-notification-banner px-2.5 py-1.5 rounded-lg bg-[#c48726] hover:bg-[#d8962d] text-[#1a140b] font-bold text-[12px] shadow-xs transition active:scale-95">
             알림 켜기
           </button>
-          <button type="button" class="btn-dismiss-notification-banner p-1 rounded-lg text-[#a39585] hover:text-[#fbf7f2] text-[13px] font-bold transition" title="닫기">
+          <button type="button" aria-label="알림 안내 닫기" class="btn-dismiss-notification-banner p-1 rounded-lg text-[#a39585] hover:text-[#fbf7f2] text-[13px] font-bold transition" title="닫기">
             ✕
           </button>
         </div>
@@ -925,6 +933,7 @@
       </main>
 
       <!-- 3. Simple Typing Indicator -->
+      <span id="typingAnnouncement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
       <div id="liveActionRow" class="hidden px-4 pb-2 shrink-0 bg-[#F5F2E9]">
         <div class="inline-flex items-center gap-2.5 bg-white rounded-2xl rounded-tl-sm px-4 py-2.5 border border-[#e5e1d5] shadow-xs">
           <div class="flex items-center gap-1">
@@ -945,12 +954,12 @@
           </button>
 
           <div class="flex-1 bg-[#FAF7EE] rounded-xl px-3.5 sm:px-4 py-2 sm:py-2.5 flex items-center border border-[#ded8cb] focus-within:border-amber-400 focus-within:bg-white transition">
-            <textarea id="chatInput" rows="1" placeholder="따뜻한 이야기를 건네보세요..." class="w-full bg-transparent text-[16px] sm:text-[16.5px] text-[#111111] placeholder-[#888888] focus:outline-none resize-none max-h-24 leading-relaxed font-medium"></textarea>
+            <textarea id="chatInput" aria-label="메시지 입력" rows="1" placeholder="따뜻한 이야기를 건네보세요..." class="w-full bg-transparent text-[16px] sm:text-[16.5px] text-[#111111] placeholder-[#888888] focus:outline-none resize-none max-h-24 leading-relaxed font-medium"></textarea>
           </div>
 
           <button id="btnSend" type="submit" aria-label="전송" aria-describedby="sendHeartCost" class="shrink-0 h-11 sm:h-12 px-4 sm:px-5 min-w-[64px] sm:min-w-[70px] rounded-xl bg-[#c48726] hover:bg-[#d8962d] active:scale-95 text-[#1a140b] font-black text-[15px] sm:text-[16px] shadow-xs border border-[#e5a93c]/50 transition flex flex-col items-center justify-center gap-0.5">
             <span>전송</span>
-            <span id="sendHeartCost" class="text-[9px] leading-none font-normal text-[#75672e] whitespace-nowrap">♥ -3.7</span>
+            <span id="sendHeartCost" aria-label="전송 시 3.7하트 사용" class="text-[9px] leading-none font-normal text-[#75672e] whitespace-nowrap">♥ -3.7</span>
           </button>
         </form>
 
@@ -1652,11 +1661,11 @@
 
   </div>
 
-  <script src="/legal.js"></script>
+  <script src="/legal.js?v=20261128-terms"></script>
   <script src="messageDelivery.js?v=20261022-resume"></script>
   <script src="roomList.js?v=20261025-limit100"></script>
   <script src="matchPhotos.js?v=20261025-kept-rooms"></script>
-  <script src="apiClient.js?v=20261025-limit100"></script>
+  <script src="apiClient.js?v=20261114-venice"></script>
   <script src="chatTiming.js"></script>
   <script src="notifications.js?v=20261022-identity" defer></script>
   <script>
@@ -5155,7 +5164,7 @@
       }
 
       const sendCostEl = document.getElementById('sendHeartCost');
-      if (sendCostEl) sendCostEl.textContent = state.isVipUnlimited ? '♥ -0' : '♥ -3.7';
+      if (sendCostEl) { sendCostEl.textContent = state.isVipUnlimited ? '♥ -0' : '♥ -3.7'; sendCostEl.setAttribute('aria-label', state.isVipUnlimited ? '전송 시 하트 차감 없음' : '전송 시 3.7하트 사용'); }
       const creditEl = document.getElementById('footerCreditText');
       const listCreditEl = document.getElementById('listFooterCreditText');
       const btnFooterSwitch = document.getElementById('btnFooterSwitchVip');
@@ -5380,11 +5389,15 @@
     function showTypingIndicator(statusText) {
       liveActionRow.classList.remove('hidden');
       typingStateBadge.textContent = statusText;
+      const announcement = document.getElementById('typingAnnouncement');
+      if (announcement && announcement.textContent !== statusText) announcement.textContent = statusText;
       scrollToBottom();
     }
 
     function hideTypingIndicator() {
       liveActionRow.classList.add('hidden');
+      const announcement = document.getElementById('typingAnnouncement');
+      if (announcement) announcement.textContent = '';
     }
 
     function updateHeaderDefaultStatus() {
@@ -6104,14 +6117,14 @@
       notice.id = 'generationErrorNotice';
       if(savedNotice){notice.dataset.msgId=savedNotice.id;for(const row of chatContainer.querySelectorAll('[data-msg-id]'))if(row.dataset.msgId===savedNotice.id)row.remove();}
       notice.setAttribute('role', 'alert');
-      notice.className = 'mx-auto my-4 max-w-[90%] rounded-xl bg-[#e5e1d8] px-4 py-3 text-center text-[12px] text-[#66635d] leading-relaxed';
+      notice.className = 'chat-error-notice mx-auto my-4 max-w-[90%] rounded-xl bg-[#e5e1d8] px-4 py-3 text-center leading-relaxed';
       const text = document.createElement('p');
       text.textContent = message || '문제가 발생했습니다. 잠시 후에 다시 시도해주세요.';
       notice.appendChild(text);
       if (retry) {
         const button = document.createElement('button');
         button.type = 'button'; button.textContent = '다시 시도';
-        button.className = 'mt-2 underline underline-offset-2 font-semibold text-amber-700 cursor-pointer';
+        button.className = 'chat-error-action mt-2 underline underline-offset-2 font-semibold cursor-pointer';
         button.onclick = () => { notice.remove(); retry(); };
         notice.appendChild(button);
       }
@@ -6143,7 +6156,7 @@
         notice.className = 'mx-auto my-4 max-w-[92%] rounded-2xl bg-gradient-to-b from-[#2a2428] to-[#1e1b20] border border-[#ff5376]/50 p-4 text-center text-[#f2e6e8] shadow-xl';
         notice.innerHTML = `
           <div class="flex items-center justify-center gap-1.5 font-bold text-[#ff5376] text-[14px] mb-1.5"><span>🔞</span><span>성인 인증이 필요한 대화입니다</span></div>
-          <p class="text-[#d8c7cb] text-[12px] leading-relaxed mb-3">${error.message || '더 깊은 대화나 성인 수위로 넘어가려면 성인 인증(만 19세 이상)을 완료해야 합니다.'}</p>
+          <p class="text-[#d8c7cb] text-[12px] leading-relaxed mb-3">${escapeHtml(error.message || '더 깊은 대화나 성인 수위로 넘어가려면 성인 인증(만 19세 이상)을 완료해야 합니다.')}</p>
           <div class="flex flex-col items-center gap-2 w-full max-w-xs mx-auto">
             <button type="button" id="startAdultVerifyBtn" class="w-full inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#ff4b72] to-[#e02653] text-white font-semibold text-[13px] shadow hover:opacity-95 transition-all cursor-pointer">🔒 성인인증(본인확인) 시작하기</button>
             <button type="button" id="resumeAdultVerifyBtn" class="w-full inline-flex items-center justify-center px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-[#f2e6e8] font-medium text-[12px] transition-all cursor-pointer">이미 인증 완료함 (대화 다시 시도) ↻</button>
@@ -6166,12 +6179,24 @@
           if (retry) retry();
         };
 
-        cancelBtn.onclick = () => {
+        cancelBtn.onclick = async () => {
+          const gated=state.adultGatedTurn;
           notice.remove();
-          if (state.adultGatedTurn?.requestId && typeof markUserMessageFailed === 'function') {
-            markUserMessageFailed(state.adultGatedTurn.requestId, '성인인증 필요 (전송되지 않음)');
-          }
+          if (gated?.requestId && typeof markUserMessageFailed === 'function') markUserMessageFailed(gated.requestId, '성인인증 필요 (전송되지 않음)');
           state.adultGatedTurn = null;
+          if(!gated?.requestId||!gated.charId||state.currentChar?.id!==gated.charId||state.isAiBusy)return;
+          const char=state.currentChar,turnId=state.messageTurnId;
+          state.isAiBusy=true;showTypingIndicator(`${char.name}님이 입력 중...`);
+          try {
+            const result=await ApiClient.continueGeneral(char.id,gated.requestId);
+            if(!result.isAiGenerated||!result.partnerReply?.trim())throw Error('일반 대화를 이어가지 못했습니다.');
+            rememberConfirmedReply(char,result);
+            if(state.currentChar?.id===char.id)await runRealisticReplySequence({characterId:char.id,fullText:result.partnerReply,bubbles:[result.partnerReply],replyId:result.replyId,leaveRoom:Boolean(result.roomLeft),forceLeave:Boolean(result.roomLeft)},true,turnId);
+          } catch(error) {
+            if(state.currentChar?.id===char.id)showGenerationError(undefined,'일반 대화를 이어가지 못했습니다. 메시지를 보내 다시 시작해주세요.');
+          } finally {
+            if(state.currentChar?.id===char.id){state.isAiBusy=false;hideTypingIndicator();updateHeaderDefaultStatus();}
+          }
         };
 
         startBtn.onclick = async () => {
@@ -6238,7 +6263,7 @@
           <p class="text-[11px] text-[#8e93a6]">비밀이 보장되며 통화료는 무료입니다 · 하트는 차감되지 않았습니다.</p>
         `;
       } else {
-        notice.className = 'mx-auto my-4 max-w-[90%] rounded-xl bg-[#e5e1d8] px-4 py-3 text-center text-[12px] text-[#66635d] leading-relaxed';
+        notice.className = 'chat-error-notice mx-auto my-4 max-w-[90%] rounded-xl bg-[#e5e1d8] px-4 py-3 text-center leading-relaxed';
         const text = document.createElement('p');
         text.textContent = error.message || '문제가 발생했습니다. 잠시 후에 다시 시도해주세요.';
         notice.appendChild(text);
@@ -6431,17 +6456,17 @@
     function appendMessage(sender, text, options = {}) {
       if(sender==='system'){
         if(options.id&&[...chatContainer.querySelectorAll('[data-msg-id]')].some(row=>row.dataset.msgId===options.id))return;
-        const row=document.createElement('div');row.className='my-3 mx-auto max-w-[90%] text-center text-[12px] leading-relaxed';row.style.color='inherit';row.style.opacity='0.8';
+        const row=document.createElement('div');row.className='chat-system-message my-3 mx-auto max-w-[90%] text-center leading-relaxed';
         if(options.id)row.dataset.msgId=options.id;
         const label=document.createElement('span');label.className='inline-block px-3.5 py-1.5 rounded-full bg-black/5 border border-black/10';label.textContent=text;row.appendChild(label);
         if(options.systemKind==='content_notice'&&options.errorCode==='ADULT_VERIFICATION_REQUIRED'){
-          const button=document.createElement('button');button.type='button';button.textContent='성인인증 안내';button.className='block mx-auto mt-2 underline underline-offset-2 text-amber-700';
+          const button=document.createElement('button');button.type='button';button.textContent='성인인증 안내';button.className='chat-system-action block mx-auto mt-2 underline underline-offset-2';
           button.onclick=()=>{const source=state.messages.find(m=>m.id===options.requestId&&m.sender==='user');showContentAccessNotice({code:options.errorCode,message:text},source?()=>retryGeneratedReply(state.currentChar,source.text,options.requestId):null,{char:state.currentChar,userText:source?.text,requestId:options.requestId});};row.appendChild(button);
         }
         if(['generation_error','delivery_pending'].includes(options.systemKind)&&options.requestId){
           const source=state.messages.find(m=>m.id===options.requestId&&m.sender==='user');
           if(source||options.requestKind==='greeting'){
-            const button=document.createElement('button');button.type='button';button.textContent='다시 시도';button.className='block mx-auto mt-2 underline underline-offset-2 text-amber-700';
+            const button=document.createElement('button');button.type='button';button.textContent='다시 시도';button.className='chat-system-action block mx-auto mt-2 underline underline-offset-2';
             button.onclick=()=>options.requestKind==='greeting'?deliverFirstGreeting(state.currentChar,options.requestId):retryGeneratedReply(state.currentChar,source.text,options.requestId);row.appendChild(button);
           }
         }
@@ -6675,16 +6700,14 @@
         rememberConfirmedReply(char,result);
         if (state.currentChar?.id !== char.id || !state.isGreetingPending) return;
         await runRealisticReplySequence({bubbles:[result.partnerReply],replyId:result.replyId,greeting:true,leaveRoom:Boolean(result.roomLeft),forceLeave:Boolean(result.roomLeft)},false,null,greetingStartedAt);
-        state.isGreetingPending = false;
-        // 첫인사 전송 직후, 사용자가 첫인사 타이핑 도중 먼저 보낸 대기 메시지가 있다면 씹지 않고 종합 답장 진행!
-        await processPendingUserMessagesNow(char);
+
       } catch (error) {
         if (state.currentChar?.id !== char.id) return;
         // 이전 방의 생성이 마무리 중인 경우(409 GENERATION_PENDING), 사용자에게 에러 노출 없이 700ms 후 자동 무음 재시도
         if ((error.status === 409 || error.code === 'GENERATION_PENDING') && retryCount < 3) {
           await new Promise(r => registerTimeout(r, 700));
           if (state.currentChar?.id === char.id) {
-            return deliverFirstGreeting(char, requestId, retryCount + 1);
+            return await deliverFirstGreeting(char, requestId, retryCount + 1);
           }
           return;
         }
@@ -6692,10 +6715,10 @@
       } finally {
         if (state.currentChar?.id === char.id) {
           state.isGreetingPending = false;
-          if (!state.pendingUserMessages || state.pendingUserMessages.length === 0) {
+          if (!userTurnInFlight) {
             state.isAiBusy = false;
-            hideTypingIndicator();
-            updateHeaderDefaultStatus();
+            if (state.pendingUserMessages?.length) await processPendingUserMessagesNow(char);
+            else { hideTypingIndicator(); updateHeaderDefaultStatus(); }
           }
         }
       }
@@ -7593,7 +7616,7 @@
           }
           saveAccountState();
           renderChatRoomsList();
-          showToast(`'${char.name}'님과의 대화방을 나갔습니다.`);
+          showToast(`'${escapeHtml(char.name)}'님과의 대화방을 나갔습니다.`);
         });
 
         card.addEventListener('click', () => {
@@ -8445,7 +8468,7 @@
 
       // Switch to Chat List Screen
       showView('chatList');
-      showToast(`'${char.name}'님과의 대화방을 나갔습니다.`);
+      showToast(`'${escapeHtml(char.name)}'님과의 대화방을 나갔습니다.`);
     }
 
     const MATCH_COOLDOWN_MS = 10000; // 10초 쿨타임 (신중한 매칭 유도 및 현실적인 인연 탐색 대기)

@@ -12,25 +12,20 @@
     // 일반 문장 (글자당 45~65ms, 기본 400ms, 최소 600ms, 최대 10000ms)
     return Math.round(Math.min(10000,Math.max(600,400+characters*(45+random()*20)+pauses)));
   }
-  function remainingDelay(text,elapsed=0,random=Math.random){
-    const target=typingDuration(text,random);
-    const content=String(text||'').trim();
-    const characters=Array.from(content.replace(/\s/g,'')).length;
-    // 3자 이하 초단문은 최소 대기 패딩 120ms로 번개같이 툭 발송
-    const minPadding = characters <= 3
-      ? 120
-      : Math.min(1800,Math.max(300,Math.round(target*0.2)));
-    return Math.round(Math.max(minPadding,target-Math.max(0,elapsed)));
+  function remainingDelay(text,elapsed=0,random=Math.random,context={}){
+    const spent = Math.max(0, elapsed);
+    const target = typingDuration(text,random,context);
+    const remaining = Math.max(0, target - spent);
+    return Math.round(spent >= 2500 ? Math.min(150, remaining) : remaining);
   }
   // 첫인사(그리팅)는 대화방 진입 시 준비되는 즉시 바로 노출
   function greetingRemainingDelay(elapsed=0){
     return 0;
   }
-  // 연속되는 두 번째 이후 말풍선의 자연스러운 카톡식 호흡 (사람이 다음 문장을 입력하는 400~800ms 템포)
-  function subsequentBubbleDelay(text,random=Math.random){
-    const content=String(text||'').trim();
-    const characters=Array.from(content.replace(/\s/g,'')).length;
-    return Math.round(Math.min(800,Math.max(380,360+characters*(12+random()*10))));
+  // Keep later bubbles distinct and retain variation by length and delivery tone.
+  function subsequentBubbleDelay(text,random=Math.random,context={}){
+    const characters = Array.from(String(text || '').trim().replace(/\s/g,'')).length;
+    return Math.round(Math.min(850, Math.max(320, 260 + characters * (12 + random() * 10))));
   }
   // 실제 카카오톡처럼 1~3개의 자연스럽고 온전한 말풍선 호흡으로 분할 (상황에 따라 1개, 2개, 3개 가변)
   function splitIntoRealisticBubbles(text, options = {}) {

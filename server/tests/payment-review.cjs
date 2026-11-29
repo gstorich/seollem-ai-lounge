@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict');
+const crypto=require('node:crypto');
+const express=require('express');
+const jwt=require('jsonwebtoken');
+process.env.PAYMENT_REVIEW_USERNAME='reviewer';
+process.env.PAYMENT_REVIEW_PASSWORD_SHA256=crypto.createHash('sha256').update('test-only-password').digest('hex');
+process.env.PAYMENT_REVIEW_SECRET='test-only-secret-that-is-long-enough';
+process.env.PAYMENT_REVIEW_EXPIRES_AT=String(Date.now()+60000);
+const app=express();app.use(express.urlencoded({extended:false}));app.use('/payment-review',require('../routes/paymentReview'));
+const server=app.listen(0,'127.0.0.1',async()=>{try{const base='http://127.0.0.1:'+server.address().port;let r=await fetch(base+'/payment-review/');assert.match(await r.text(),/심사 로그인/);r=await fetch(base+'/payment-review/login',{method:'POST',body:new URLSearchParams({username:'reviewer',password:'wrong'}),redirect:'manual'});assert.equal(r.status,401);r=await fetch(base+'/payment-review/login',{method:'POST',body:new URLSearchParams({username:'reviewer',password:'test-only-password'}),redirect:'manual'});assert.equal(r.status,303);const cookie=r.headers.get('set-cookie');assert.match(cookie,/HttpOnly/);assert.match(cookie,/Secure/);const token=cookie.split(';')[0].split('=')[1];assert.throws(()=>jwt.verify(token,process.env.PAYMENT_REVIEW_SECRET,{audience:'azit-session'}));r=await fetch(base+'/payment-review/',{headers:{Cookie:cookie.split(';')[0]}});assert.match(await r.text(),/실결제는 수행되지 않습니다/);process.env.PAYMENT_REVIEW_EXPIRES_AT=String(Date.now()-1);r=await fetch(base+'/payment-review/',{headers:{Cookie:cookie.split(';')[0]}});assert.equal(r.status,404);console.log('payment review isolation checks passed')}catch(e){console.error(e);process.exitCode=1}finally{server.close()}});

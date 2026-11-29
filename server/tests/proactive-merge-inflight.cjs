@@ -1,0 +1,21 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'azit-push-merge-flight-'));
+Object.assign(process.env,{NODE_ENV:'test',SQLITE_FILE:path.join(dir,'db.sqlite'),DATABASE_FILE:path.join(dir,'legacy.json')});
+const realNow=Date.now;Date.now=()=>Date.UTC(2026,9,22,4);
+const db=require('../services/dbService'),push=require('../services/pushService');
+(async()=>{try{
+ const guest='guest',phone='01000000001',room='room',msg='same';db.createUser({id:guest});db.createUser({id:phone,phone});
+ for(const user of [guest,phone])db.appendMessages(user,room,[{id:msg,sender:'ai',text:'synthetic',unread:true,createdAt:Date.now()}]);
+ const insert=db.sql.prepare("INSERT INTO proactive_deliveries(user_id,character_id,message_id,created_at,push_status) VALUES(?,?,?,?,'pending')");
+ insert.run(guest,room,msg,Date.now());const dest=Number(insert.run(phone,room,msg,Date.now()).lastInsertRowid);
+ db.sql.prepare('INSERT INTO push_subscriptions VALUES(?,?,?,?)').run('device',guest,JSON.stringify({endpoint:'device'}),Date.now());
+ let release,started,calls=0;const begun=new Promise(r=>started=r);
+ const pending=push.deliverPending(async()=>{calls++;started();await new Promise(r=>release=r);});await begun;
+ db.linkPhone(guest,phone);release();await pending;
+ assert.equal(db.sql.prepare('SELECT count(*) n FROM proactive_deliveries WHERE user_id=?').get(phone).n,1);
+ assert.equal(db.sql.prepare('SELECT count(*) n FROM push_delivery_receipts WHERE delivery_id=? AND endpoint=?').get(dest,'device').n,1,'in-flight successful push must attach to surviving delivery');
+ assert.equal(db.sql.prepare('SELECT count(*) n FROM push_delivery_receipts WHERE delivery_id NOT IN (SELECT id FROM proactive_deliveries)').get().n,0);
+ await push.deliverPending(async()=>{calls++;});assert.equal(calls,1,'already notified device must not receive the duplicate');
+ console.log('PASS in-flight account merge: successful push receipt follows deduplicated delivery');
+}finally{Date.now=realNow;db.sql.close();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1});

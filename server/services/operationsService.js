@@ -7,7 +7,13 @@ const sql = new DatabaseSync(config.sqliteFile);
 sql.exec(`PRAGMA busy_timeout=5000;
 CREATE TABLE IF NOT EXISTS support_tickets(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,category TEXT NOT NULL,subject TEXT NOT NULL,status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS support_owner ON support_tickets(user_id,updated_at);
+CREATE INDEX IF NOT EXISTS support_updated ON support_tickets(updated_at);
+CREATE INDEX IF NOT EXISTS support_privacy_age ON support_tickets(category,status,created_at);
 CREATE TABLE IF NOT EXISTS support_messages(id INTEGER PRIMARY KEY,ticket_id TEXT NOT NULL,author TEXT NOT NULL,body TEXT NOT NULL,internal INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS support_request_receipts(user_id TEXT NOT NULL,request_id TEXT NOT NULL,body_hash TEXT NOT NULL,ticket_id TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(user_id,request_id));
+CREATE TABLE IF NOT EXISTS support_reply_receipts(user_id TEXT NOT NULL,request_id TEXT NOT NULL,body_hash TEXT NOT NULL,ticket_id TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(user_id,request_id));
+CREATE INDEX IF NOT EXISTS support_request_receipts_age ON support_request_receipts(created_at);
+CREATE INDEX IF NOT EXISTS support_reply_receipts_age ON support_reply_receipts(created_at);
 CREATE TABLE IF NOT EXISTS admin_audit(id INTEGER PRIMARY KEY,actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,details TEXT NOT NULL,request_id TEXT UNIQUE,created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS activity_events(id INTEGER PRIMARY KEY,event TEXT NOT NULL,user_id TEXT NOT NULL,created_at INTEGER NOT NULL);
@@ -24,30 +30,49 @@ function getTicket(id,owner) {
  return row;
 }
 function setting(key){return sql.prepare('SELECT value FROM app_settings WHERE key=?').get(key)?.value ?? null;}
-const categoryList=['account','hearts','chat','payment','other'];
+function supportReviewCutoff(now=Date.now()){const d=new Date(now);d.setUTCFullYear(d.getUTCFullYear()-3);return d.getTime();}
+require('./retentionWorker').startRetention('support-receipts',()=>require('./supportReceiptRetention').cleanup(sql));
+const categoryList=['account','hearts','chat','payment','privacy_access','privacy_correct','privacy_delete','privacy_stop','other'];
 module.exports={
  audit, setting, categoryList,
  track(event,userId){const u=db.getUser(userId);if(u?.isTester)return;sql.prepare('INSERT INTO activity_events(event,user_id,created_at) VALUES(?,?,?)').run(event,userId,Date.now());},
- tickets(owner,status='all',page=0){const where=owner?'WHERE user_id=?':status==='all'?'':'WHERE status=?';const args=owner?[owner]:status==='all'?[]:[status];return {items:sql.prepare(`SELECT * FROM support_tickets ${where} ORDER BY updated_at DESC LIMIT 30 OFFSET ?`).all(...args,page*30),total:sql.prepare(`SELECT count(*) n FROM support_tickets ${where}`).get(...args).n};},
+ tickets(owner,status='all',page=0,category='all',review=false,privacyAged=false){const conditions=[],args=[];if(owner){conditions.push('user_id=?');args.push(owner);}if(status!=='all'){conditions.push('status=?');args.push(status);}if(category==='privacy'||(privacyAged&&!owner))conditions.push("category IN ('privacy_access','privacy_correct','privacy_delete','privacy_stop')");const cutoff=supportReviewCutoff(),privacyCutoff=Date.now()-7*86400000;if(review&&!owner){conditions.push('updated_at<=?');args.push(cutoff);}if(privacyAged&&!owner){conditions.push("status<>'closed' AND created_at<=?");args.push(privacyCutoff);}const where=conditions.length?'WHERE '+conditions.join(' AND '):'';const order=privacyAged&&!owner?'created_at ASC':review&&!owner?'updated_at ASC':'updated_at DESC';const result={items:sql.prepare(`SELECT * FROM support_tickets ${where} ORDER BY ${order},id DESC LIMIT 30 OFFSET ?`).all(...args,page*30),total:sql.prepare(`SELECT count(*) n FROM support_tickets ${where}`).get(...args).n};if(!owner){result.retentionReview={...sql.prepare("SELECT count(*) total,coalesce(sum(CASE WHEN status='closed' THEN 1 ELSE 0 END),0) closed FROM support_tickets WHERE updated_at<=?").get(cutoff),cutoff};result.privacyAttention={total:sql.prepare("SELECT count(*) n FROM support_tickets WHERE category IN ('privacy_access','privacy_correct','privacy_delete','privacy_stop') AND status<>'closed' AND created_at<=?").get(privacyCutoff).n,cutoff:privacyCutoff};}return result;},
  getTicket,
- createTicket(userId,category,subject,body){return tx(()=>{
+ createTicket(userId,category,subject,body,requestId=null){return tx(()=>{
+  const digest=requestId?crypto.createHash('sha256').update(JSON.stringify([category,subject,body])).digest('hex'):null;
+  if(requestId){const prev=sql.prepare('SELECT body_hash,ticket_id FROM support_request_receipts WHERE user_id=? AND request_id=?').get(userId,requestId);if(prev){if(prev.body_hash!==digest)throw Object.assign(Error('동일한 요청의 내용이 달라졌습니다. 다시 작성해주세요.'),{status:409});const ticket=getTicket(prev.ticket_id,userId);if(!ticket)throw Object.assign(Error('접수 내역을 확인할 수 없습니다. 고객센터로 문의해주세요.'),{status:409});return {...ticket,_replayed:true};}}
   const count=sql.prepare('SELECT count(*) n FROM support_tickets WHERE user_id=? AND created_at>?').get(userId,Date.now()-86400000).n;
   if(count>=10)throw Error('하루에 문의를 10개까지 등록할 수 있습니다.');
   const id=crypto.randomUUID(),now=Date.now();
   sql.prepare('INSERT INTO support_tickets VALUES(?,?,?,?,?,?,?)').run(id,userId,category,subject,'open',now,now);
   sql.prepare('INSERT INTO support_messages(ticket_id,author,body,created_at) VALUES(?,?,?,?)').run(id,'customer',body,now);
+  if(requestId){sql.prepare('DELETE FROM support_request_receipts WHERE created_at<?').run(now-7*86400000);sql.prepare('INSERT INTO support_request_receipts VALUES(?,?,?,?,?)').run(userId,requestId,digest,id,now);}
   return getTicket(id,userId);
  });},
- reply(id,actor,body,internal=false,status,owner){return tx(()=>{
+ reply(id,actor,body,internal=false,status,owner,requestId=null){return tx(()=>{
   const ticket=getTicket(id,owner);if(!ticket)return null;
+  const digest=owner&&requestId?crypto.createHash('sha256').update(JSON.stringify([id,body])).digest('hex'):null;
+  if(digest){const prev=sql.prepare('SELECT body_hash,ticket_id FROM support_reply_receipts WHERE user_id=? AND request_id=?').get(owner,requestId);if(prev){if(prev.body_hash!==digest||prev.ticket_id!==id)throw Object.assign(Error('동일한 요청의 내용이 달라졌습니다. 다시 작성해주세요.'),{status:409});return {...ticket,_replayed:true};}}
   if(ticket.messages.length>=200)throw Error('문의 답변 수가 너무 많습니다. 새 문의를 등록해주세요.');
   const now=Date.now();
   sql.prepare('INSERT INTO support_messages(ticket_id,author,body,internal,created_at) VALUES(?,?,?,?,?)').run(id,owner?'customer':'admin',body,internal?1:0,now);
-  sql.prepare('UPDATE support_tickets SET status=?,updated_at=? WHERE id=?').run(owner?'open':status || (internal?ticket.status:'answered'),now,id);
-  if(!owner)audit(actor,internal?'ticket_note':'ticket_reply',id,{status:status||'answered'});
+  if(digest){sql.prepare('DELETE FROM support_reply_receipts WHERE created_at<?').run(now-7*86400000);sql.prepare('INSERT INTO support_reply_receipts VALUES(?,?,?,?,?)').run(owner,requestId,digest,id,now);}
+  // Acknowledging an open privacy request is not proof the requested work is
+  // complete. The operator can explicitly mark it answered after review.
+  const nextStatus=owner?'open':status||(internal?ticket.status:(ticket.category.startsWith('privacy_')?'in_progress':'answered'));
+  sql.prepare('UPDATE support_tickets SET status=?,updated_at=? WHERE id=?').run(nextStatus,now,id);
+  if(!owner)audit(actor,internal?'ticket_note':'ticket_reply',id,{status:nextStatus});
   return getTicket(id,owner);
  });},
- setStatus(id,actor,status){return tx(()=>{if(!getTicket(id))return false;sql.prepare('UPDATE support_tickets SET status=?,updated_at=? WHERE id=?').run(status,Date.now(),id);audit(actor,'ticket_status',id,{status});return true;});},
+ setStatus(id,actor,status){return tx(()=>{
+  const ticket=getTicket(id);if(!ticket)return false;
+  if(ticket.category.startsWith('privacy_')&&['answered','closed'].includes(status)){
+   const latestCustomer=ticket.messages.filter(m=>m.author==='customer').at(-1)?.id||0;
+   if(!ticket.messages.some(m=>m.author==='admin'&&!m.internal&&m.id>latestCustomer))throw Object.assign(Error('최근 고객 요청에 대한 안내를 답변한 뒤 상태를 변경해주세요.'),{status:400});
+   if(status==='closed'&&!ticket.messages.some(m=>m.author==='admin'&&m.internal&&m.id>latestCustomer))throw Object.assign(Error('종료 전 확인한 범위와 처리 결과 또는 보류 사유를 내부 메모로 남겨주세요.'),{status:400});
+  }
+  sql.prepare('UPDATE support_tickets SET status=?,updated_at=? WHERE id=?').run(status,Date.now(),id);audit(actor,'ticket_status',id,{status});return true;
+ });},
  setAnalytics(actor,id,propertyId){return tx(()=>{for(const [key,value] of [['ga_measurement_id',id],['ga_property_id',propertyId]])sql.prepare('INSERT OR REPLACE INTO app_settings VALUES(?,?)').run(key,value);audit(actor,'analytics_settings','analytics',{measurementId:id,propertyId});});},
  users(query,page,kind='all',engagement='all'){
   db.expireHearts();const term='%'+query+'%',args=[term,term];
