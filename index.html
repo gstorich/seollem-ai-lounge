@@ -1765,7 +1765,7 @@
 
   </div>
 
-  <link rel="stylesheet" href="/firstVisit.css?v=20261113-room-notice"><script src="/firstVisit.js?v=20261113-centered"></script><script src="/journey.js?v=20261109-owner-scope"></script>
+  <link rel="stylesheet" href="/firstVisit.css?v=20261113-room-notice"><script src="/firstVisit.js?v=20261113-centered"></script><script src="/journey.js?v=20261104"></script>
   <script src="/legal.js?v=20261128-terms"></script><script src="/directIdentity.js?v=20261113-consent-popup"></script>
   <link rel="stylesheet" href="/aiReports.css?v=20261108-report-footer"><script src="/aiReports.js?v=20261108-report-footer"></script>
   <script src="messageDelivery.js?v=20261108-history"></script>
@@ -4322,7 +4322,7 @@
       if (pendingDebounceTimer) clearTimeout(pendingDebounceTimer);
       pendingLastMessageAt = Date.now();
       if (!pendingDebounceStartTime) pendingDebounceStartTime = pendingLastMessageAt;
-      pendingDebounceTimer = setTimeout(() => processPendingUserMessagesNow(char), 1000);
+      pendingDebounceTimer = setTimeout(() => processPendingUserMessagesNow(char), 1900);
     }
 
     async function processPendingUserMessagesNow(char) {
@@ -4332,7 +4332,11 @@
       if (!queued.length) return;
       // A new message never starts another request while a reply is being generated
       // or displayed. Keep accepting input and drain the accumulated batch afterward.
-      const quietWait=Math.min(1000-(Date.now()-pendingLastMessageAt),3500-(Date.now()-pendingDebounceStartTime));
+      // Allow short, separately sent fragments to form one turn. If the user
+      // is already composing another fragment, wait, but never indefinitely.
+      const now=Date.now(), input=document.getElementById('chatInput');
+      const typingNext=Boolean(input && input.value && input.value.trim());
+      const quietWait=Math.min(Math.max(1900-(now-pendingLastMessageAt),typingNext?900:0),8000-(now-pendingDebounceStartTime));
       if (userTurnInFlight || state.isAiBusy || state.isGreetingPending || quietWait>0) {
         pendingDebounceTimer=setTimeout(()=>processPendingUserMessagesNow(char),quietWait>0?Math.min(quietWait,200):200);
         return;

@@ -35,15 +35,32 @@ const sqlitePath = path.join(dir, 'test.sqlite');
     assert.equal(stats.popularRatio, 70.0);
     assert.equal(stats.coldRatio, 30.0);
 
-    dbService.recordMatchRecommendation('user_1', 'p_0011', 'random', true);
-    const updated=dbService.getMatchingBanditStats(30);
-    assert.equal(updated.total,11);
-    assert.equal(updated.random,1);
-    assert.equal(updated.popular,7);
-    assert.equal(updated.cold,3);
-    assert.equal(characterService.findMatch({ gender:'female' }, [])._matchMode,'random');
-    console.log('PASS historical recommendation counts and random matching records');
+    // 2. characterService.findMatch 동작 및 _matchMode 부착 확인
+    const match = characterService.findMatch({ gender: 'female' }, []);
+    assert.ok(match, '매칭 결과가 반환되어야 함');
+    assert.ok(match._matchMode === 'popular_exploitation' || match._matchMode === 'cold_exploration', '유효한 matchMode가 부착되어야 함');
 
+    // 가상 대화 메시지를 삽입하여 인기 검증 캐릭터 풀(3턴 이상)을 생성
+    const testSql = new DatabaseSync(sqlitePath);
+    for (let i = 0; i < 5; i++) {
+      testSql.prepare('INSERT INTO conversation_messages(user_id, character_id, message_id, data, created_at) VALUES(?,?,?,?,?)')
+        .run('user_1', 'seoyeon', `msg_${i}_1`, JSON.stringify({ sender: 'user', text: '안녕' }), Date.now());
+    }
+
+    let popCount = 0;
+    let coldCount = 0;
+    for (let i = 0; i < 200; i++) {
+      const m = characterService.findMatch({ gender: 'female' }, []);
+      if (m._matchMode === 'popular_exploitation') popCount++;
+      else if (m._matchMode === 'cold_exploration') coldCount++;
+    }
+    assert.equal(popCount + coldCount, 200);
+    // 200회 실행 시 70% 기대값은 140회. 50%~90% (100회~180회) 사이인지 검증 (랜덤 편차 허용)
+    assert.ok(popCount >= 100 && popCount <= 180, `popular count (${popCount}) should be around 140 (70%)`);
+    assert.ok(coldCount >= 20 && coldCount <= 100, `cold count (${coldCount}) should be around 60 (30%)`);
+
+    console.log(`Bandit simulation (200 runs with popular pool): popular=${popCount} (${(popCount/2).toFixed(1)}%), cold=${coldCount} (${(coldCount/2).toFixed(1)}%)`);
+    console.log('PASS: 7:3 Multi-Armed Bandit matching recommendation, tracking, and insights');
   } catch (err) {
     console.error(err);
     process.exitCode = 1;

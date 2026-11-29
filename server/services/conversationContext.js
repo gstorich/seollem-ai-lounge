@@ -229,4 +229,63 @@ function parseTurn(raw, context) {
   memory.reviewCursor=context.reviewCursor;
   return {text:value.reply.trim(),roomLeft:value.roomLeft,memory};
 }
-module.exports={prepare,buildPrompt,buildRecordingPrompt,referenceData,parseTurn,responseSchema,getResponseSchema,currentTime,timeInstruction,inputUnderstandingInstruction,speakerUnderstandingInstruction};
+
+// Preserve individually grounded updates when one model-generated item is
+// malformed. Every accepted item is checked by the unchanged strict parser.
+// An unverified summary is never imported during recovery.
+function boundaryNote(context){
+  const latest=context.recent.at(-1);
+  if(context.kind!=='chat'||latest?.role!=='user'||typeof latest.id!=='string'||typeof latest.content!=='string'||!latest.content.trim())return null;
+  return {sourceId:latest.id,text:'사용자 요청 원문: '+Array.from(latest.content.trim()).slice(0,280).join('')};
+}
+function rememberBoundary(memory,context){
+  const note=boundaryNote(context);
+  if(!note||!memory||typeof memory!=='object'||!Array.isArray(memory.agreements))return memory;
+  return {...memory,agreements:[...memory.agreements.slice(0,LIST_LIMITS.agreements-1),note]};
+}
+function recoverTurn(raw,context,{boundary=false}={}) {
+  let value;try{value=JSON.parse(raw);}catch{throw Error('LLM_INVALID_TURN_JSON');}
+  if(!value||typeof value.reply!=='string'||!value.reply.trim()||typeof value.roomLeft!=='boolean')throw Error('LLM_INVALID_TURN');
+  const incoming=value.memory&&typeof value.memory==='object'?value.memory:{};
+  const previous=context.memory||{};
+  const oldState=previous.state||{};
+  const defaults={scene:'대화',characterEmotion:'미확인',userEmotion:'미확인',relationship:'대화 진행 중',lastBeat:'대화 이어짐'};
+  const state=Object.fromEntries(STATE_KEYS.map(k=>[k,typeof oldState[k]==='string'?oldState[k].slice(0,320):defaults[k]]));
+  state.sourceIds=Array.isArray(oldState.sourceIds)?oldState.sourceIds.filter(id=>typeof id==='string').slice(-12):[];
+  const summary=typeof previous.summary==='string'?previous.summary.slice(0,2000):'';
+  const safe={summary,retirements:[],...Object.fromEntries(Object.keys(LIST_LIMITS).map(k=>[k,[]])),state};
+  const evaluate=()=>parseTurn(JSON.stringify({reply:value.reply,roomLeft:value.roomLeft,memory:safe}),context);
+  try{evaluate();}catch{safe.state.sourceIds=[];evaluate();}
+  const counts={accepted:0,dropped:0,boundaryStored:false};
+  for(const key of Object.keys(LIST_LIMITS)){
+    const items=Array.isArray(incoming[key])?incoming[key]:[];
+    for(const item of items){
+      if(safe[key].length>=LIST_LIMITS[key]){counts.dropped++;continue;}
+      safe[key].push(item);
+      try{evaluate();counts.accepted++;}catch{safe[key].pop();counts.dropped++;}
+    }
+  }
+  for(const item of (Array.isArray(incoming.retirements)?incoming.retirements:[])){
+    if(safe.retirements.length>=8){counts.dropped++;continue;}
+    safe.retirements.push(item);
+    try{evaluate();counts.accepted++;}catch{safe.retirements.pop();counts.dropped++;}
+  }
+  const priorState=safe.state;
+  if(incoming.state&&typeof incoming.state==='object'){
+    safe.state=incoming.state;
+    try{evaluate();}catch{safe.state=priorState;counts.dropped++;}
+  }
+  // A high-confidence boundary is kept as a user-sourced verbatim statement;
+  // do not infer which action the user meant or invent a new agreement.
+  const note=boundary?boundaryNote(context):null;
+  if(note){
+    if(safe.agreements.some(item=>item?.sourceId===note.sourceId&&item?.text===note.text))counts.boundaryStored=true;
+    else{
+      if(safe.agreements.length>=LIST_LIMITS.agreements){safe.agreements.pop();counts.dropped++;}
+      safe.agreements.push(note);
+      try{evaluate();counts.boundaryStored=true;}catch{safe.agreements.pop();counts.dropped++;}
+    }
+  }
+  return {turn:evaluate(),counts};
+}
+module.exports={prepare,buildPrompt,buildRecordingPrompt,referenceData,parseTurn,recoverTurn,rememberBoundary,responseSchema,getResponseSchema,currentTime,timeInstruction,inputUnderstandingInstruction,speakerUnderstandingInstruction};

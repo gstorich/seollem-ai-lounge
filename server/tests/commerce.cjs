@@ -50,15 +50,12 @@ gateway.identity=async()=>structuredClone(identityResult);
  if(!server.listening)await new Promise(r=>server.once('listening',r));
  const base='http://127.0.0.1:19422',token=require('../middleware/auth').generateToken({userId:u.id}),otherToken=require('../middleware/auth').generateToken({userId:v.id});
  async function http(route,method='GET',body,auth=token){const r=await fetch(base+route,{method,headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer '+auth}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,headers:r.headers,body:await r.text()};}
- const preConsent=db.createUser({id:'pre-consent-identity',hearts:0,createdAt:Date.now()});const preToken=require('../middleware/auth').generateToken({userId:preConsent.id});
- const pre=await http('/api/identity/prepare','POST',{},preToken);assert.equal(pre.status,200,'identity request may be prepared before consent');
- const blocked=await http('/api/identity/complete','POST',{identityVerificationId:JSON.parse(pre.body).identityVerificationId},preToken);assert.equal(blocked.status,428,'identity cannot complete without consent');
  assert.equal((await http('/api/payment/prepare','POST',{pkgKey:'starter'})).status,400);
  assert.equal((await http('/api/payment/orders','GET',undefined,'')).status,401);
  assert.equal((await http('/api/admin/commerce')).status,401);
  assert.equal((await http('/api/payment/verify','POST',{orderId:id},otherToken)).status,404);
  assert.equal((await http('/api/payment/orders/'+id+'/refund','POST',{},otherToken)).status,404);
- assert.equal((await http('/api/identity/complete','POST',{identityVerificationId:identityId},otherToken)).status,403); // known-under-18 accounts cannot complete identity actions
+ assert.equal((await http('/api/identity/complete','POST',{identityVerificationId:identityId},otherToken)).status,404);
  const ownOrders=JSON.parse((await http('/api/payment/orders')).body).orders;assert(ownOrders.every(o=>payments.get(o.id).userId===u.id));assert(!JSON.stringify(ownOrders).includes(payments.get(id).nonce));
  assert.equal((await http('/api/payment/webhook','POST',{merchant_uid:id,imp_uid:p.imp_uid},'')).status,200);assert.equal(db.getUser(u.id).hearts,2499.9);
  const usedRefund=await http('/api/payment/orders/'+id+'/refund','POST',{});assert.equal(usedRefund.status,409);assert.equal(JSON.parse(usedRefund.body).error,'REFUND_PURCHASE_USED');

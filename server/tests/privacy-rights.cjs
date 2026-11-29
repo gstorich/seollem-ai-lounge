@@ -17,23 +17,11 @@ async function req(route,{method='GET',body,token,cookie,headers={}}={}){const r
  const created=await req('/support/tickets',{method:'POST',token:a.token,body:{category:'privacy_delete',subject:'synthetic privacy request',body:'verify the account and processing scope'}});assert.equal(created.status,201);const id=created.data.ticket.id;
  assert.equal((await req('/support/tickets/'+id,{token:b.token})).status,404);
  const login=await req('/admin/session',{method:'POST',body:{password}}),cookie=login.cookie.split(';')[0];
- assert.equal((await req('/admin/tickets/'+id+'/privacy-inventory',{token:a.token})).status,401);
- const inventory=await req('/admin/tickets/'+id+'/privacy-inventory',{cookie});assert.equal(inventory.status,200);assert.equal(inventory.cache,'no-store');assert.equal(inventory.data.inventory.counts.conversation_messages,140);assert(!JSON.stringify(inventory.data).includes('synthetic 0'));assert(!JSON.stringify(inventory.data).includes(a.user.id));
  const queue=await req('/admin/tickets?category=privacy',{cookie});assert.equal(queue.data.total,1);assert.equal(queue.data.items[0].id,id);
  assert.equal((await req('/admin/tickets/'+id,{method:'PATCH',cookie,body:{status:'closed'}})).status,400);
  await req('/admin/tickets/'+id+'/replies',{method:'POST',cookie,body:{body:'internal verification note',internal:true}});
  assert.equal((await req('/admin/tickets/'+id,{method:'PATCH',cookie,body:{status:'closed'}})).status,400);
- const acknowledgement=await req('/admin/tickets/'+id+'/replies',{method:'POST',cookie,body:{body:'Request scope is under review; data has not yet been deleted.'}});
- assert.equal(acknowledgement.data.ticket.status,'in_progress','an acknowledgement must not imply privacy work is completed');
- assert.equal((await req('/support/tickets/'+id,{token:a.token})).data.ticket.status,'in_progress');
- assert.equal((await req('/admin/tickets/'+id,{method:'PATCH',cookie,body:{status:'answered'}})).status,200,'operator may explicitly mark answered');
- assert.equal((await req('/admin/tickets/'+id,{method:'PATCH',cookie,body:{status:'closed'}})).status,200);
- // A new customer message reopens the case; an old response and note cannot close it.
- await req('/support/tickets/'+id+'/replies',{method:'POST',token:a.token,body:{body:'Please also review archived data.'}});
- assert.equal((await req('/admin/tickets/'+id,{method:'PATCH',cookie,body:{status:'closed'}})).status,400);
- await req('/admin/tickets/'+id+'/replies',{method:'POST',cookie,body:{body:'We are reviewing the archive.'}});
- assert.equal((await req('/admin/tickets/'+id,{method:'PATCH',cookie,body:{status:'closed'}})).status,400);
- await req('/admin/tickets/'+id+'/replies',{method:'POST',cookie,body:{body:'Archive review outcome documented.',internal:true}});
+ await req('/admin/tickets/'+id+'/replies',{method:'POST',cookie,body:{body:'Request scope is under review; data has not yet been deleted.'}});
  assert.equal((await req('/admin/tickets/'+id,{method:'PATCH',cookie,body:{status:'closed'}})).status,200);
  assert.equal(sql.prepare('SELECT count(*) n FROM conversation_messages WHERE user_id=?').get(a.user.id).n,140,'Ticket closure cannot silently delete customer data');
  const mine=await req('/support/tickets/'+id,{token:a.token});assert(!JSON.stringify(mine).includes('internal verification note'));

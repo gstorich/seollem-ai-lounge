@@ -123,6 +123,33 @@ module.exports = async function generatedTurn(req, res, {character, message, req
     const relationship = require('./relationshipContext').buildRelationshipContext(character,[...agreementSources,...validOldMessages,...(userMessage?[{sender:'user',text:message}]:[])]);
     const history = validOldMessages.map(m=>({id:m.id,role:m.sender==='user'?'user':'assistant',content:m.text,createdAt:m.createdAt}));
     const conversation = require('./conversationContext').prepare([...history,{id:requestId,role:'user',content:message,createdAt:Date.now()}],storedState.memory,{replyId:'reply_'+requestId,kind,speechRegister:relationship.speechRegister,bankNotes:db.getConversationNotes(id,character.id),stateHistory:db.getConversationStateHistory(id,character.id)});
+    // Only on explicit recall questions, resolve a small set of selected memory
+    // note source IDs to original user/character messages. Source lookup honors
+    // room ownership and deletions; a slow archive never blocks chat indefinitely.
+    if(kind==='chat' && /(?:기억|처음|전에|말했|말씀.{0,10}(?:했|하셨|드렸)|(?:뭐|무엇|어떤|무슨|누구|어디|언제).{0,12}(?:였|했|말씀|기억)|했죠|했나요)/.test(message) && conversation.memory) {
+      const boundaryRecall=/(?:하지 *말|말아 *달|원치|싫어|그만)/.test(message);
+      const kinds=boundaryRecall?['agreements','userFacts','sharedEvents','characterFacts']:['userFacts','characterFacts','agreements','sharedEvents'];
+      const notes=kinds.flatMap(k=>conversation.memory[k]||[]);
+      const existing=new Set([...conversation.recent,...conversation.recalled].map(m=>m.id));
+      const ids=[...new Set(notes.map(n=>n.sourceId).filter(x=>typeof x==='string'&&!existing.has(x)))].slice(0,6);
+      if(ids.length) {
+        let timer;
+        try {
+          const sources=await Promise.race([db.getConversationSources(id,character.id,ids),new Promise(resolve=>{timer=setTimeout(()=>resolve([]),1500)})]);
+          for(const source of sources) {
+            const role=source.sender==='user'?'user':source.sender==='ai'?'assistant':null;
+            if(role && typeof source.text==='string' && source.text.length<=1200 && source.text.trim() && !existing.has(source.id)) {
+              conversation.recalled.push({id:source.id,role,content:source.text,createdAt:Number.isFinite(source.createdAt)?new Date(source.createdAt).toISOString():null});
+              existing.add(source.id);
+            }
+          }
+          conversation.recalled.sort((a,b)=>String(a.createdAt||'').localeCompare(String(b.createdAt||'')));
+        } catch(error) {
+          if(error.message==='CONVERSATION_CHANGED')throw error;
+          console.warn('[Memory] source lookup unavailable');
+        } finally {clearTimeout(timer)}
+      }
+    }
     conversation.wellbeing=require('./wellbeingService').context(id,character.id);
     db.transaction(()=>{
       db.saveChatRequest(id,requestId,{status:'pending',fingerprint,...batchMetadata,createdAt:Date.now()});
@@ -163,7 +190,7 @@ module.exports = async function generatedTurn(req, res, {character, message, req
         result.isCrisis ||
         (message && typeof require('./contentAccess').isCrisisMessage === 'function' && require('./contentAccess').isCrisisMessage(message))
       );
-      const effectiveCost = isCrisis ? 0 : cost;
+      const effectiveCost = (isCrisis || (kind==='chat' && result.noChargeRecovery===true)) ? 0 : cost;
       const charged = effectiveCost > 0 ? db.debit(id,effectiveCost,kind==='gift'?'gift:'+userMessage.giftKey:'chat') : db.getUser(id);
       if (!charged) { const error=Error('Insufficient balance after generation');error.code='INSUFFICIENT_HEARTS';throw error; }
       const replyId='reply_'+requestId;

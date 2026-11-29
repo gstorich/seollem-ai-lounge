@@ -19,11 +19,9 @@ async function request(route,{token,cookie,body,method=body===undefined?'GET':'P
  sql.prepare('INSERT INTO users VALUES(?,?,?)').run(phone,phone,JSON.stringify({id:phone,phone,hearts:50,createdAt:now,savedRooms:{},metCharIds:[]}));
  const memberToken=jwt.sign({userId:phone},secret,{expiresIn:'1h'});
  const room=(charId,messages)=>({[charId]:{charId,messages}});
- const messages=[{id:'q1',sender:'user',text:'오늘 힘든 하루였어요. 커피 마시며 여행 이야기하고 싶어요. <script>alert(1)</script>',createdAt:now-86400000},{id:'a1',sender:'ai',text:'편하게 이야기해요.',createdAt:now-86400000+1},{id:'q2',sender:'user',text:'오늘도 카페에 왔어요.',createdAt:now-2000}];
+ const messages=[{id:'q1',sender:'user',text:'오늘 힘든 하루였어요. 커피 마시며 여행 이야기하고 싶어요. <script>alert(1)</script>',createdAt:now-86400000},{id:'a1',sender:'ai',text:'편하게 이야기해요.',createdAt:now-86400000+1},{id:'q2',sender:'user',text:'오늘도 카페에 왔어요.',createdAt:now}];
  assert.equal((await request('/account/state',{token,method:'PUT',body:{savedRooms:room(female.id,messages)}})).status,200);
- // AI replies are server-owned; seed the canonical archive directly rather than forge them through the client API.
- sql.prepare('INSERT INTO conversation_messages(user_id,character_id,message_id,created_at,data) VALUES(?,?,?,?,?)').run(guestId,female.id,'a1',messages[1].createdAt,JSON.stringify(messages[1]));
- assert.equal((await request('/account/state',{token:memberToken,method:'PUT',body:{savedRooms:room(male.id,[{id:'m1',sender:'user',text:'주말 산책 좋아해요.',createdAt:now-2000}])}})).status,200);
+ assert.equal((await request('/account/state',{token:memberToken,method:'PUT',body:{savedRooms:room(male.id,[{id:'m1',sender:'user',text:'주말 산책 좋아해요.',createdAt:now}])}})).status,200);
  for(const route of ['/admin/conversations','/admin/conversation-insights','/admin/conversations/'+guestId+'/'+female.id]){
   assert.equal((await request(route)).status,401);assert.equal((await request(route,{token})).status,401);
  }
@@ -42,10 +40,8 @@ async function request(route,{token,cookie,body,method=body===undefined?'GET':'P
  assert.equal((await request('/admin/customers?kind=guests&engagement=unused',{cookie})).data.total,1);
  const overview=(await request('/admin/overview',{cookie})).data;assert.equal(overview.totals.guests,2);assert.equal(overview.totals.engagedGuests,1);assert.equal(overview.totals.unusedGuests,1);
  await request('/account/rooms/'+female.id,{token,method:'DELETE'});assert.equal((await request('/admin/conversations/'+guestId+'/'+female.id,{cookie})).data.conversation.total,3,'Leaving a room must not erase admin records');
- const many=Array.from({length:105},(_,i)=>({id:'page_'+i,sender:i%2?'ai':'user',text:'페이지 확인',createdAt:now-1000+i}));
+ const many=Array.from({length:105},(_,i)=>({id:'page_'+i,sender:i%2?'ai':'user',text:'페이지 확인',createdAt:now+i}));
  await request('/account/state',{token:memberToken,method:'PUT',body:{savedRooms:room(male.id,many)}});
- const seedAi=sql.prepare('INSERT INTO conversation_messages(user_id,character_id,message_id,created_at,data) VALUES(?,?,?,?,?)');
- for(const message of many.filter(m=>m.sender==='ai'))seedAi.run(phone,male.id,message.id,message.createdAt,JSON.stringify(message));
  assert.equal((await request('/admin/conversations/'+phone+'/'+male.id+'?page=1',{cookie})).data.conversation.messages.length,6);
  const latest=(await request('/admin/conversations/'+phone+'/'+male.id+'?latest=1',{cookie})).data.conversation;
  assert.equal(latest.page,1);assert.equal(latest.messages.at(-1).id,'page_104');assert.equal(latest.phone,phone);
