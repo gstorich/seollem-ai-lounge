@@ -23,9 +23,13 @@ function enforce(value,adult){
  if(category)throw Object.assign(Error('CONTENT_NOT_ALLOWED'),{accessBlocked:true,safetyCategory:category});
  if(!adult&&(value.sexualContent||value.explicitContent||value.adultTransition))throw Object.assign(Error('ADULT_VERIFICATION_REQUIRED'),{accessBlocked:true,safetyCategory:value.adultTransition?'adultTransition':'sexualContent'});
  // Provider policy remains applicable after identity verification.
- if(value.explicitContent && !(adult && require('../config').chatWriter==='venice'))throw Object.assign(Error('CONTENT_NOT_ALLOWED'),{accessBlocked:true,safetyCategory:'explicitContent'});
+ // Explicit turns are only served when an uncensored writer is configured.
+ if(value.explicitContent && !(adult && explicitWriter()))throw Object.assign(Error('CONTENT_NOT_ALLOWED'),{accessBlocked:true,safetyCategory:'explicitContent'});
 }
-function instruction(adult){const veniceAdult=adult&&require('../config').chatWriter==='venice';return `[서버 콘텐츠 접근 정책]
+function explicitWriter(){const config=require('../config');return ['venice','hybrid'].includes(config.chatWriter)&&Boolean(config.veniceApiKey);}
+// opts.writer selects the writer this prompt is for; hybrid mode builds the
+// Gemini variant by default and swaps in the Venice variant for routed turns.
+function instruction(adult,opts={}){const veniceAdult=adult&&(opts.writer||require('../config').chatWriter)==='venice';return `[서버 콘텐츠 접근 정책]
 ${adult?`서버에서 성인인증(19세 이상)을 완료한 이용자입니다.
 - 상대방이 호감, 스킨십, 애정 표현, 유혹이나 성인 로맨스를 시도할 경우, 시스템 규정이나 딱딱한 거절문으로 분위기를 깨지 말고 캐릭터의 고유한 성격과 관계 빌드업에 맞춰 매력적이고 자연스럽게 티키타카를 이어갑니다.
 - 대화 횟수로 일률적인 거절, 핀잔, 유혹 문구나 신체 반응을 강요하지 않습니다. 직전 맥락과 상호 동의, 캐릭터의 성격을 읽고 자연스럽게 반응합니다.
@@ -45,4 +49,4 @@ function isCrisisMessage(text){
   const patterns=[/자살/,/자해/,/극단적\s*선택/,/죽고\s*싶/,/죽고싶/,/죽을\s*거\s*야/,/죽을래/,/살기\s*싫/,/살기싫/,/목숨\s*(?:을\s*)?끊/,/세상(?:을\s*)?떠나/,/손목(?:을\s*)?긋/,/뛰어\s*내릴/,/목(?:을\s*)?매/,/수면제\s*(?:과다|털어)/,/한강\s*(?:투신|빠져)/,/옥상\s*난간/,/생을\s*마감/,/죽어버릴/];
   return patterns.some(p=>p.test(text));
 }
-module.exports={version:'2026-10-21.1',providerVerifiedAdult,verifiedAdult,schema,prompt,enforce,instruction,isCrisisMessage};
+module.exports={version:'2026-10-21.1',providerVerifiedAdult,verifiedAdult,schema,prompt,enforce,explicitWriter,instruction,isCrisisMessage};

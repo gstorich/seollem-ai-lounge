@@ -34,6 +34,24 @@ installation, `deploy.sh` stops if it cannot verify the backup service's
 Gemini is configured in the server environment with the service-specific
 `시니어 AI 챗` key; the key is never included in frontend files.
 Model: `gemini-3.1-flash-lite` (override with `GEMINI_MODEL`).
+
+### Chat writer (`CHAT_WRITER`)
+
+- `gemini` (default): Gemini writes every turn; adult explicit turns are refused.
+- `venice`: Venice (`VENICE_MODEL`, default `deepseek-v4-1-flash-1017-uncensored`)
+  writes every turn, including non-adult general chat.
+- `hybrid` (recommended): Gemini (`GEMINI_MODEL`) writes by default. For a
+  provider-verified adult only, a turn the input check marks `explicitContent`
+  goes straight to Venice, and a turn Gemini blocks (`SAFETY`,
+  `PROHIBITED_CONTENT`, `BLOCKLIST`, prompt block) is retried once on Venice
+  with the adult instruction. Unverified users, greetings and proactive
+  messages never reach Venice. Requires `VENICE_API_KEY`; without it explicit
+  turns are refused as in `gemini`. Routing is logged as
+  `[LLM] {"writer":"hybrid","route":"venice","reason":...}` without content.
+
+Switch by editing `/etc/seollem-ai-lounge/app.env` (e.g. `CHAT_WRITER=hybrid`,
+`GEMINI_MODEL=<model id>`) and restarting `seollem-ai-lounge.service`.
+Test: `node server/tests/hybrid-writer.cjs`.
 The frontend persona catalog is exported by `server/scripts/sync-personas.cjs`
 so all 2,356 displayed IDs (1,250 female and 1,106 male) resolve on the backend.
 Chat is limited to 12 requests per minute per IP, guest creation to 10.

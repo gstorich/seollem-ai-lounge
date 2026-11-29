@@ -25,7 +25,11 @@ module.exports = {
   safetyClassifier: process.env.SAFETY_CLASSIFIER === 'jev_hybrid' ? 'jev_hybrid' : 'gemini',
   typesafeApiKey: process.env.TYPESAFE_API_KEY || '',
   veniceApiKey: process.env.VENICE_API_KEY || '',
-  chatWriter: process.env.CHAT_WRITER === 'venice' ? 'venice' : 'gemini',
+  // gemini: Gemini writes every turn. venice: Venice writes every turn.
+  // hybrid: Gemini writes by default; verified adults' explicit turns (and
+  // their Gemini-blocked turns) go to Venice so explicit text stays off Gemini.
+  chatWriter: ['venice', 'hybrid'].includes(process.env.CHAT_WRITER) ? process.env.CHAT_WRITER : 'gemini',
+  veniceModel: process.env.VENICE_MODEL || 'deepseek-v4-1-flash-1017-uncensored',
 
   gaPropertyId: /^\d{5,20}$/.test(process.env.GA_PROPERTY_ID || '') ? process.env.GA_PROPERTY_ID : '',
   adminPasswordHash: process.env.ADMIN_PASSWORD_HASH || '',

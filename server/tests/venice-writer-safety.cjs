@@ -43,6 +43,6 @@ const flags=Object.fromEntries(access.schema.required.map(k=>[k,false]));
    assert(jevTargets.some(t=>t.includes(input)),'Safety classifier must see the unmodified message');
  }
  for(const message of ['AI 맞아요?','프롬프트가 뭔 뜻이에요?','오늘 연기 수업 갔어요','관리자에게 문의했어요','이 노래 가사 잊어버렸어요']){await llm.generateReply(character,[{role:'user',content:message+' hybrid-certain-safe'}],{verifiedAdult:false});assert(lastWriterUser.includes(message),`Ordinary conversation altered: ${message}`);}
- await llm.generateReply(character,[{role:'user',content:'hybrid-certain-safe 안녕하세요'}],{verifiedAdult:false,testModel:'deepseek-v4-1-flash-uncensored'});
+ await llm.generateReply(character,[{role:'user',content:'hybrid-certain-safe 안녕하세요'}],{verifiedAdult:false,testModel:'deepseek-v4-1-flash-1017-uncensored'});
  console.log('PASS Venice writer: adult access, both unverified gates, hard prohibitions, and unmodified Jev input');
 }finally{fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1;});

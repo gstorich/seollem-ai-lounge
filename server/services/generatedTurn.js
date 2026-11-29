@@ -127,7 +127,7 @@ module.exports = async function generatedTurn(req, res, {character, message, req
     db.transaction(()=>{
       db.saveChatRequest(id,requestId,{status:'pending',fingerprint,...batchMetadata,createdAt:Date.now()});
     });
-    const result = await llm.generateReply(character,[...history,{role:'user',content:message}],{verifiedAdult:require('./contentAccess').verifiedAdult(user),relationship,conversation,gift,...(kind==='chat'?{testModel:'deepseek-v4-1-flash-1017-uncensored'}:{}),...(kind==='greeting'?{greeting:true}:{})});
+    const result = await llm.generateReply(character,[...history,{role:'user',content:message}],{verifiedAdult:require('./contentAccess').verifiedAdult(user),relationship,conversation,gift,...(kind==='chat'?{testModel:require('../config').veniceModel}:{}),...(kind==='greeting'?{greeting:true}:{})});
     if (!result.isAiGenerated || !result.text?.trim()) throw Error('Invalid generated reply');
 
     // [보안/안전 1]: 전화번호 사칭 마스킹 (010 등 번호 노출 차단)
