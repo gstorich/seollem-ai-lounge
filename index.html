@@ -1186,7 +1186,8 @@
             <strong>휴대폰 번호 연동 전에는 결제할 수 없습니다.</strong><br>먼저 번호를 연동하고 첫 인증 혜택 100하트로 대화를 이어가세요.
           </div>
 
-          <p id="firstPurchaseBanner" role="status" class="hidden p-3 rounded-xl bg-[#4a2630] border border-[#e11d48]/50 text-[13.5px] text-[#ffe4e6] leading-relaxed"></p>
+          <p id="firstPurchaseBanner" role="status" style="background:#4a2630;border-color:rgba(225,29,72,.55)" class="hidden p-3 rounded-xl bg-[#4a2630] border border-[#e11d48]/50 text-[13.5px] text-[#ffe4e6] leading-relaxed"></p>
+          <p id="packageValueNote" class="text-[11.5px] text-[#a39585] leading-relaxed"></p>
           <!-- 3. Heart packages: Volume discount benefits -->
           <p class="text-[12.5px] text-[#e0cfbe] leading-relaxed font-medium">💡 패키지가 클수록 하트당 단가 할인율과 보너스 혜택이 더욱 커집니다.</p>
           <div class="space-y-2.5 pt-1">
@@ -1345,6 +1346,8 @@
           </p>
         </div>
 
+        <p id="dailyHeartExtra" style="background:#3a2a22" class="hidden p-3 rounded-2xl bg-[#3a2a22] border border-[#e5a93c]/40 text-[13.5px] text-[#fbf7f2] leading-relaxed"></p>
+        <button id="btnDailyToShop" type="button" class="hidden w-full py-2.5 rounded-xl border border-[#e5a93c]/60 text-[#f0be64] font-bold text-[14px] hover:bg-[#362f29] transition">첫 충전 혜택 보기</button>
         <button id="btnConfirmDailyHeart" type="button" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-[#d8962d] to-[#c48726] hover:from-[#e5a93c] hover:to-[#d8962d] active:scale-[0.98] text-[#1a140b] font-black text-[15.5px] shadow-lg shadow-amber-900/30 border border-[#e5a93c]/60 transition cursor-pointer">
           신나게 대화 시작하기 ❤️
         </button>
@@ -1373,7 +1376,7 @@
             <span class="font-bold text-rose-600" data-heart-cost-deduct>-3.7 하트</span>
           </div>
         </div>
-        <div id="heartNeededOffer" class="hidden p-3.5 rounded-2xl bg-[#4a2630] border border-[#e11d48]/50 text-left text-[13.5px] text-[#ffe4e6] leading-relaxed"></div>
+        <div id="heartNeededOffer" style="background:#4a2630;border-color:rgba(225,29,72,.55)" class="hidden p-3.5 rounded-2xl bg-[#4a2630] border border-[#e11d48]/50 text-left text-[13.5px] text-[#ffe4e6] leading-relaxed"></div>
         <p id="heartNeededAuthNotice" class="text-[13px] text-[#78350f] leading-relaxed"></p>
         <div class="space-y-2 pt-1">
           <button id="btnGoToCharge" type="button" class="w-full py-3.5 rounded-2xl bg-[#c48726] hover:bg-[#d8962d] active:scale-95 text-[#1a140b] font-black text-[15px] shadow-sm border border-[#e5a93c]/50 transition">
@@ -2368,6 +2371,13 @@
       if (user && Number.isFinite(Number(user.firstPurchaseBonus))) state.firstPurchaseBonus = Math.max(0, Number(user.firstPurchaseBonus));
     }
     function bonusHeartsFor(pkg) { return state.firstPurchaseBonus > 0 ? Math.floor(pkg.hearts * state.firstPurchaseBonus / 100) : 0; }
+    // 가격 표시는 예정된 인상 가격까지 반영한 높은 쪽 기준(하트 유효기간이 1년이므로).
+    function displayHeartCost() { return Math.max(heartCost(), Number(state.heartPrice?.next) || 0); }
+    function packageValue(pkg) {
+      const extra = bonusHeartsFor(pkg), total = pkg.hearts + extra, cost = displayHeartCost();
+      const replies = Math.floor(total / cost), baseReplies = Math.floor(pkg.hearts / cost);
+      return { extra, total, replies, perReply: Math.round(pkg.price / replies), basePerReply: Math.round(pkg.price / baseReplies), perDay: Math.round(pkg.price / 30), repliesPerDay: Math.floor(replies / 30) };
+    }
     function renderPurchaseBonus() {
       const bonus = state.firstPurchaseBonus;
       const banner = document.getElementById('firstPurchaseBanner');
@@ -2386,7 +2396,22 @@
         const extra = pkg ? bonusHeartsFor(pkg) : 0;
         line.textContent = extra ? `+ 첫 충전 보너스 ${extra.toLocaleString()}하트` : '';
         line.classList.toggle('hidden', !extra);
+        let value = card.querySelector('.pkg-value');
+        if (!value) {
+          value = document.createElement('div');
+          value.className = 'pkg-value text-[12px] text-[#e8d9c8] font-semibold mt-1';
+          card.querySelector('.text-right')?.appendChild(value);
+        }
+        if (pkg) {
+          const v = packageValue(pkg);
+          value.innerHTML = `대화 1번 약 <strong class="text-[#f0be64]">${v.perReply}원</strong>` + (v.extra ? ` <s class="text-[#8c7e6e] font-normal">${v.basePerReply}원</s>` : '');
+        }
       });
+      const note = document.getElementById('packageValueNote');
+      if (note) {
+        const p = state.heartPrice, next = Number(p?.next) > 0 && p.changeAt;
+        note.textContent = `‘대화 1번’ 가격은 답변 1회 ${displayHeartCost()}하트 기준입니다` + (next ? ` (${new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric' }).format(new Date(p.changeAt))}부터 적용되는 기준이며, 그 전에는 더 많이 대화할 수 있어요).` : '.');
+      }
     }
     function heartPriceNotice() {
       const p = state.heartPrice;
@@ -3604,6 +3629,7 @@
         rememberConfirmedReply(char,result);
         state.hearts = state.credits = result.heartsRemaining;
         updateAccountAndCreditUI();
+        try { if (typeof maybeShowLowHeartNudge === 'function') maybeShowLowHeartNudge(); } catch {}
         state.adultGatedTurn = null;
         if (requestId && typeof markUserMessageSucceeded === 'function') {
           for(const id of messageBatch?.map(item=>item.requestId)||[requestId])markUserMessageSucceeded(id);
@@ -4316,6 +4342,7 @@
         rememberConfirmedReply(char,result);
         state.hearts = state.credits = result.heartsRemaining;
         updateAccountAndCreditUI();
+        try { if (typeof maybeShowLowHeartNudge === 'function') maybeShowLowHeartNudge(); } catch {}
         if (state.currentChar?.id !== char.id) return;
         chatContainer.querySelector(`[data-msg-id="${pendingId}"]`)?.remove();
         if (!state.messages.some(m=>m.id===result.giftMessageId)) appendMessage('user', `${gift.emoji} ${gift.name} 선물을 보냈습니다.`, {id:result.giftMessageId,createdAt:(result.replyCreatedAt||Date.now())-1,mediaType:'gift',giftEmoji:gift.emoji,giftName:gift.name,giftImage:gift.image,giftBrand:gift.brand,messageCard:customMsg});
@@ -4992,6 +5019,30 @@
     for(const id of ['roomListSearch','roomListFilter'])document.getElementById(id)?.addEventListener(id==='roomListSearch'?'input':'change',()=>{roomListPage=1;renderChatRoomsList();});
 
     const HEART_OUT_PACKAGE = 'starter';
+    // 하트가 대화 2번분 이하로 남으면 하루 한 번, 떨어지기 전에 혜택을 알려줍니다.
+    function maybeShowLowHeartNudge() {
+      const cost = heartCost(), left = Math.floor((state.hearts || 0) / cost);
+      if (!state.verifiedPhone || state.isVipUnlimited || left < 1 || left > 2) return;
+      const today = new Date().toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul' }), key = 'azit-low-heart-nudge';
+      try { if (localStorage.getItem(key) === today) return; localStorage.setItem(key, today); } catch {}
+      let bar = document.getElementById('lowHeartNudge');
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'lowHeartNudge';
+        bar.setAttribute('role', 'status');
+        bar.className = 'p-3.5 rounded-2xl border text-[#fbf7f2] text-[14px] shadow-2xl flex items-center gap-3';
+        bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));z-index:65;width:calc(100% - 24px);max-width:380px;background:#3a2a22;border-color:rgba(229,169,60,.6)';
+        (document.getElementById('appShell') || document.body).appendChild(bar);
+      }
+      const v = packageValue(PACKAGES[HEART_OUT_PACKAGE]);
+      bar.innerHTML = `<div class="flex-1 leading-snug">하트가 <strong>대화 ${left}번분</strong> 남았어요.<br><span class="text-[12.5px] text-[#f0be64]">${v.extra ? `첫 충전은 하트 ${state.firstPurchaseBonus}% 더 · ` : ''}1번에 약 ${v.perReply}원</span></div><button type="button" data-nudge-charge class="shrink-0 px-3 py-2 rounded-xl bg-[#c48726] text-[#1a140b] font-black text-[13.5px]">충전하기</button><button type="button" data-nudge-close aria-label="닫기" class="shrink-0 text-[#a39585] text-[18px] px-1">×</button>`;
+      bar.classList.remove('hidden');
+      const hide = () => bar.classList.add('hidden');
+      bar.querySelector('[data-nudge-close]').onclick = hide;
+      bar.querySelector('[data-nudge-charge]').onclick = () => { hide(); state.selectedPkg = HEART_OUT_PACKAGE; openPaymentModal('하트를 충전하고 대화를 계속 이어가세요!'); };
+      clearTimeout(window._lowHeartNudgeTimer);
+      window._lowHeartNudgeTimer = setTimeout(hide, 12000);
+    }
     function openHeartNeededModal(charName = '상대방', forMatch = false) {
       const modal = document.getElementById('heartNeededModal');
       const desc = document.getElementById('heartNeededDesc');
@@ -5010,7 +5061,7 @@
       if (offer) {
         offer.classList.toggle('hidden', !state.verifiedPhone);
         offer.innerHTML = state.verifiedPhone
-          ? `<strong>${pkg.priceText}</strong>이면 하트 <strong>${total.toLocaleString()}개</strong>${extra ? ` <span class="text-[12px]">(첫 충전 보너스 ${extra.toLocaleString()}개 포함)</span>` : ''}<br>대화를 약 <strong>${Math.floor(total / heartCost()).toLocaleString()}번</strong> 더 나눌 수 있어요.`
+          ? (v => `<strong>${pkg.priceText}</strong>이면 하트 <strong>${total.toLocaleString()}개</strong>${extra ? ` <span class="text-[12px]">(첫 충전 보너스 ${extra.toLocaleString()}개 포함)</span>` : ''}<br>대화 <strong>약 ${v.replies.toLocaleString()}번</strong>, 1번에 <strong>약 ${v.perReply}원</strong>${extra ? ` <s class="opacity-60">${v.basePerReply}원</s>` : ''}<br><span class="text-[12.5px]">한 달 동안 매일 ${v.repliesPerDay}번씩 이야기해도 <strong>하루 약 ${v.perDay.toLocaleString()}원</strong>이에요.</span>${displayHeartCost() > heartCost() ? `<br><span class="text-[11.5px] opacity-70">답변 1회 ${displayHeartCost()}하트 기준이에요. 지금은 ${heartCost()}하트라 더 많이 대화할 수 있어요.</span>` : ''}`)(packageValue(pkg))
           : '';
       }
       document.getElementById('btnGoToCharge').textContent = state.verifiedPhone
@@ -5081,13 +5132,28 @@
       });
     }
 
-    function openDailyHeartModal(amount = 10) {
+    function openDailyHeartModal(amount = 10, daysLeft = null) {
       if (typeof document?.getElementById !== 'function') return;
       const modal = document.getElementById('dailyHeartGiftModal');
       const amountEl = document.getElementById('dailyHeartModalAmount');
       if (amountEl) amountEl.textContent = `${amount}개`;
+      const extraEl = document.getElementById('dailyHeartExtra');
+      if (extraEl) {
+        const lines = [], offer = state.firstPurchaseBonus > 0 && Boolean(state.verifiedPhone);
+        if (daysLeft === 1) lines.push('<strong>오늘이 무료 하트 마지막 날이에요.</strong>');
+        else if (daysLeft > 1) lines.push(`무료 하트는 <strong>${daysLeft - 1}일 더</strong> 드려요.`);
+        if (offer) lines.push(`첫 충전하면 하트를 <strong>${state.firstPurchaseBonus}% 더</strong> 드려요.`);
+        extraEl.innerHTML = lines.join('<br>');
+        extraEl.classList.toggle('hidden', !lines.length);
+        document.getElementById('btnDailyToShop')?.classList.toggle('hidden', !offer);
+      }
       if (modal) modal.classList.remove('hidden');
     }
+    document.getElementById('btnDailyToShop')?.addEventListener('click', () => {
+      document.getElementById('dailyHeartGiftModal')?.classList.add('hidden');
+      state.selectedPkg = HEART_OUT_PACKAGE;
+      openPaymentModal('첫 충전은 하트를 더 드려요!');
+    });
     const btnConfirmDailyHeart = document.getElementById('btnConfirmDailyHeart');
     if (btnConfirmDailyHeart) {
       btnConfirmDailyHeart.addEventListener('click', () => {
@@ -6386,7 +6452,7 @@
         state.recoverableMatchId=data.recoverableMatchId||null;
         if(typeof data.user?.hearts==='number')state.hearts=state.credits=data.user.hearts;
         applyHeartPrice(data.user?.heartPrice);applyPurchaseBonus(data.user);
-        if(data.user?.dailyFreeAwarded) openDailyHeartModal(data.user.dailyFreeAmount || 10);
+        if(data.user?.dailyFreeAwarded) openDailyHeartModal(data.user.dailyFreeAmount || 10, data.user.dailyFreeDaysLeft ?? null);
         saveAccountState();renderChatRoomsList();updateChatListBadges();
         if(data.syncVersion) conversationSyncVersions.set(room, data.syncVersion);
       }catch{}
@@ -6446,7 +6512,7 @@
       serverStateReady = true;
       updateAccountAndCreditUI();
       if (data.user?.dailyFreeAwarded) {
-        openDailyHeartModal(data.user.dailyFreeAmount || 10);
+        openDailyHeartModal(data.user.dailyFreeAmount || 10, data.user.dailyFreeDaysLeft ?? null);
       }
       window.dispatchEvent(new Event('azit-account-ready'));
     }

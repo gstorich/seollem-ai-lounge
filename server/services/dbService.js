@@ -255,9 +255,11 @@ module.exports = {
       if (!u || !u.phone) return { granted: false, reason: 'NOT_MEMBER' };
       // Members who joined under a limited daily grant get it for their first N KST days.
       const days = config.dailyFreeHeartsDays;
+      let daysLeft = null; // grant days left including today; null = no limit
       if (days && Number.isSafeInteger(u.memberSince) && u.dailyFreeHeartsDays) {
         const lastDay = heartWallet.getStartOfDayKst(u.memberSince) + Math.min(days, u.dailyFreeHeartsDays) * 86400000;
         if (now >= lastDay) return { granted: false, reason: 'DAILY_PERIOD_ENDED', hearts: u.hearts };
+        daysLeft = Math.ceil((lastDay - now) / 86400000);
       }
 
       // 오늘 이미 지급받았는지 확인 (acquired_at이 오늘 KST 자정 이후이고 reason이 'daily_free')
@@ -280,6 +282,7 @@ module.exports = {
       return {
         granted: true,
         amount: dailyAmount,
+        daysLeft,
         hearts: updated.hearts,
         expiresAt
       };

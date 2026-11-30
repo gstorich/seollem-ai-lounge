@@ -14,7 +14,7 @@ function snapshot(user,compact=false,activeRoom='') {
   const candidate=require('../services/matchRecovery').candidate(user);
   return { success: true, user: { id: user.id, phone: user.phone, hearts: user.hearts,
     isVipUnlimited: user.isVipUnlimited, phoneBonusClaimed: user.phoneBonusClaimed, heartExpiry: db.getHeartSummary(user.id),
-    dailyFreeAwarded: dailyResult.granted, dailyFreeAmount: dailyResult.amount || 0,
+    dailyFreeAwarded: dailyResult.granted, dailyFreeAmount: dailyResult.amount || 0, dailyFreeDaysLeft: dailyResult.daysLeft ?? null,
     isAdult: require('../services/contentAccess').verifiedAdult(user), heartPrice: require('../config').heartPrice,
     firstPurchaseBonus: user.phone ? require('../services/paymentService').firstPurchaseBonus(user.id) : require('../config').firstPurchaseBonusPercent },
     savedRooms: Object.fromEntries(Object.entries(user.savedRooms||{}).map(([id,room])=>[id,compact&&id!==activeRoom?roomList.summary({...room,charId:id}):{...room,charId:id,messages:require('../services/messageDeliveryState').normalize(user.id,id,(room.messages||[]).slice(-40))}])), roomCharacters:Object.keys(user.savedRooms||{}).filter(id=>!compact||!characters.isPublished(id)).map(id=>characters.publicProfile(characters.getCharacterById(id))).filter(Boolean), metCharIds: user.metCharIds || [], matchFilter: user.matchFilter,

@@ -48,7 +48,10 @@ gateway.cancel=async(imp,amount)=>{const p=[...cases.values()].find(p=>p.imp_uid
  const joined=db.linkPhone('guest_daily_1','01011110005').user;
  assert(Number.isSafeInteger(joined.memberSince));assert.equal(joined.dailyFreeHeartsDays,7);
  const wallet=require('../services/heartWallet'),day0=wallet.getStartOfDayKst(joined.memberSince);
- assert.equal(db.grantDailyFreeHeartsIfNeeded(joined.id,day0+6*86400000+3600000).granted,true,'7th day still granted');
+ const firstDay=db.grantDailyFreeHeartsIfNeeded(joined.id,day0+3600000);assert.equal(firstDay.granted,true);assert.equal(firstDay.daysLeft,7);
+ const lastDay=db.grantDailyFreeHeartsIfNeeded(joined.id,day0+6*86400000+3600000);
+ assert.equal(lastDay.granted,true,'7th day still granted');assert.equal(lastDay.daysLeft,1,'last day');
+ assert.equal(db.grantDailyFreeHeartsIfNeeded(legacy.id,Date.now()).daysLeft,null,'no limit for earlier members');
  const ended=db.grantDailyFreeHeartsIfNeeded(joined.id,day0+7*86400000+3600000);
  assert.equal(ended.granted,false);assert.equal(ended.reason,'DAILY_PERIOD_ENDED');
  assert.equal(db.grantDailyFreeHeartsIfNeeded(legacy.id,Date.now()+30*86400000).granted,true,'earlier members keep the daily grant');
